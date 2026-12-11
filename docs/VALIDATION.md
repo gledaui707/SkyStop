@@ -674,3 +674,43 @@ Manual check in the browser at 390 × 844 (Vite dev server, sample data):
   layover).
 - Not checked yet: 320 px width, keyboard-only pass through the new sheets, screen reader, live ViaVia (no endpoint
   besides `/health` is live and CORS is off).
+
+### Milestone 2: SkyStop's city-access API for ViaVia (11 Dec 2026)
+
+Scope: plan pieces C and D. No Supabase access, no schema changes; no push, not deployed.
+
+- `api/_lib/skystopApi.ts`: Web `Request` → `Response` handlers. `/health` (no key) → `{status:"ok",version:"1.0.0"}`.
+  `/airports/{iata}/city-access` checks, in this order: `CITY_ACCESS_API_KEY` set (else 500 `internal_error`, no key
+  accepted), `X-Api-Key` (SHA-256 of both sides, then `crypto.timingSafeEqual`, else 401 `invalid_api_key`), `iata`
+  three upper-case letters (else 400 `invalid_param`, `details.param = "iata"`), supported airport (else 404
+  `airport_not_supported` with `details.iata` and `details.supported`). 200 body is exactly `access` from
+  `src/data/cityAccess.ts` (the same module the Journey screen uses; review fields are not sent). Every response:
+  `API-Version: 1`, JSON, no CORS headers.
+- Routes: `api/v1/health.ts`, `api/v1/airports/[iata]/city-access.ts` (`export function GET`). The `iata` value is read
+  from the request path, or from the `iata` query parameter if the runtime reports the file path.
+- `vercel.json`: `/((?!api/).*)` → `/index.html`. Vercel serves static files and functions before rewrites (vercel.json
+  reference, rewrites section), and the pattern also excludes `/api/` explicitly.
+- `tsconfig.json` and the Vitest config now include `api/`. New script `npm run test:contract:live`.
+
+Commands and results:
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0 (now also covers `api/`) |
+| `npx vitest run` | 20 files passed, 1 skipped; **310 passed**, 1 skipped (+30 in `api/_lib/skystopApi.contract.test.ts`) |
+| `npm run build` | built OK |
+| ESM runtime check: `tsc` the two routes to ES modules (`"type":"module"`), `import()` them in Node 24, call `GET` | health 200; LHR 200 (27–40 min); no key 401 `invalid_api_key`. Confirms the `.js` import paths resolve at runtime. |
+| `npm run test:contract:live` against a local stand-in for Vercel (`dist/` + compiled functions + the `vercel.json` rewrite, random key) | **47/47 PASS** (health, 4 airports, 401 ×2, 400 ×2, 404, rewrite of `/connect/viavia/callback`, `/api` not rewritten) |
+
+Contract tests (`api/_lib/skystopApi.contract.test.ts`) load `docs/integration/skystop-v1.yaml` and validate with Ajv:
+the contract's examples; `/health` 200; city-access 200 for SIN, LIS, LHR, DXB through the real route module; 401 for a
+missing key, a wrong key, a same-length key one character off, the key in upper case, and the key one character longer;
+401 before any parameter check; 400 for `sin`, `SI`, `SING`, `S1N`, `%20SIN`, empty; 404 for CDG, JFK, HND, ZZZ with the
+supported list from the contract example; 500 when the key is not configured; a test asserting every error code listed
+in the contract was produced; `vercel.json` sends `/`, `/connect/viavia/callback` and `/journey/AXR7KD` to the app and
+never `/api/*`.
+
+Not verified yet: the real Vercel deployment (nothing pushed). The Vercel docs do not describe `[param]` folders in `/api`
+for non-Next projects or `.js` extensions under ESM; both are handled defensively and are first on the post-deploy
+check (`npm run test:contract:live` against https://skystop.vercel.app). Timing safety is by construction
+(`timingSafeEqual` on fixed-length digests), not measured.

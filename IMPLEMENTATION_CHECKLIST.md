@@ -32,7 +32,7 @@ Scope: `docs/integration/INTEGRATION_VIAVIA.md`. Contracts: `docs/integration/vi
 - [~] Milestone 1, E: `src/api/viavia.ts` client + labelled sample data, 73 contract/client tests. Health, listings and listing detail done; account, wallet, purchases and OAuth come with Milestones 3–4. Live endpoints: none switched on yet (CORS off).
 - [x] Milestone 1, G: Journey screen time in the city, layover/destination guides, guide sheet, loading/empty/error/waking states; checked at 390 px with AXR7KD, CJ8NWT, DH5PRZ (docs/VALIDATION.md).
 - [ ] Milestone 1 follow-ups: 320 px and keyboard pass of the new sheets; `test:e2e` / `test:layout` (Playwright not installed here).
-- [ ] Milestone 2, C + D: `api/v1/health`, `api/v1/airports/[iata]/city-access`, `vercel.json`, contract tests.
+- [~] Milestone 2, C + D: `api/v1/health`, `api/v1/airports/[iata]/city-access`, `vercel.json`, 30 contract tests, live check 47/47 against a local Vercel stand-in. Pending: `CITY_ACCESS_API_KEY` in Vercel, push, `npm run test:contract:live` on https://skystop.vercel.app, key handed to ViaVia.
 - [ ] Milestone 3, F: OAuth PKCE connect, callback, Profile connection, 401 → connect again.
 - [ ] Milestone 4: purchase with Idempotency-Key, 402 top-up, 409/410/403, wallet top-up, My guides + PDF.
 - [ ] Milestone 5: testing evidence (contract both sides, ViaVia down/slow, auth, idempotency live, one-sided data, full regression suite).
