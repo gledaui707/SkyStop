@@ -772,3 +772,8 @@ sample ViaVia side + reload → "Connection ended" + "Connect again" → reconne
 forged `/connect/viavia/callback?code=forged&state=forged` → "did not start in this tab", nothing stored;
 `?viavia_scenario=declined` → "You did not allow…", Back to SkyStop → Profile. Desktop frame (1280 × 900): same
 round trip, top and frame URLs clean afterwards. Not checked: live ViaVia (not deployed), 320 px, screen reader, Safari.
+
+Production (11 Dec 2026, pushed `5eaf4f8..3b5acb8` with the owner's go-ahead; new bundle served after ~40 s): on
+https://skystop.vercel.app at 390 × 844, Profile → Connect ViaVia (sample account) → `/connect/viavia/callback` (served
+by the `vercel.json` rewrite) → back on Profile, "Connected as @sample_traveller", wallet €8.50, URL `/`; Disconnect →
+token revoked; forged callback → "did not start in this tab", nothing stored. `/api/v1/health` still 200.
