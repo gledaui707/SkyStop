@@ -11,6 +11,9 @@ import { interestsStore } from '../../data/interests'
 import { verificationLabel, type CityAccessRecord } from '../../data/cityAccess'
 import { layoverGuideFit, LAYOVER_GUIDE_MIN } from '../../domain/cityTime'
 import type { ResolvedJourney } from '../../data/journeys'
+
+/** What the guides need from a trip: a looked-up journey (Journey screen) or a saved flight (tripFromPlan). */
+export type GuideTrip = Pick<ResolvedJourney, 'connection'> & { destination?: string | null; layover: Pick<ResolvedJourney['layover'], 'arrivalLocal' | 'usableMin'> }
 import { viavia, viaviaUsesSampleData, type GuideDetail, type GuideSummary, type ListingList } from '../../api/viavia'
 import { errorText, useViaViaQuery, useWakeStatus, type QueryState } from './useViaVia'
 import { fmtGuideLength, fmtPrice, fmtRating, isNightLayover, orderByInterests } from './guides'
@@ -20,14 +23,15 @@ const cityName = (code: string) => airportInfo(code)?.city ?? code
 // ---- Time in the city ---------------------------------------------------------------------------------------------
 
 /** "Time in Singapore" inside the Journey time budget: the sum, how it is worked out, and where the numbers come from. */
-export function CityTime({ j, rec }: { j: ResolvedJourney; rec: CityAccessRecord }) {
+/** `inset`: drawn inside the Journey's time-budget panel (top rule); otherwise its own panel (saved flight). */
+export function CityTime({ j, rec, inset = true }: { j: GuideTrip; rec: CityAccessRecord; inset?: boolean }) {
   const [sources, setSources] = useState(false)
   const a = rec.access
   const { minutes, eligible } = layoverGuideFit(j.layover.usableMin, a)
   const travelLabel = a.verification.to_city_minutes === a.verification.from_city_minutes
     ? verificationLabel(a.verification.to_city_minutes) : 'Official figure and SkyStop planning estimate'
   return (
-    <div className="mt-4 border-t border-line pt-4">
+    <div className={inset ? 'mt-4 border-t border-line pt-4' : 'panel rounded-surface p-5'}>
       <div className="flex items-center gap-3.5">
         <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-accent-tint text-accent-dark"><Building2 size={20} /></span>
         <div className="min-w-0 flex-1">
@@ -81,17 +85,17 @@ const Portal = ({ children }: { children: ReactNode }) => (typeof document === '
 
 // ---- ViaVia guides on the Journey screen ----------------------------------------------------------------------------
 
-export function JourneyGuides({ j, rec }: { j: ResolvedJourney; rec: CityAccessRecord | null }) {
+export function JourneyGuides({ j, rec }: { j: GuideTrip; rec: CityAccessRecord | null }) {
   const [open, setOpen] = useState<{ guide: GuideSummary; airport?: string } | null>(null)
   const wake = useWakeStatus()
   const fit = rec ? layoverGuideFit(j.layover.usableMin, rec.access) : null
   const layoverCity = rec?.access.city.name ?? cityName(j.connection)
-  const destCity = cityName(j.destination)
+  const destCity = j.destination ? cityName(j.destination) : ''
 
   const layover = useViaViaQuery<ListingList>(fit?.eligible ? `layover:${j.connection}:${fit.minutes}` : null,
     (signal) => viavia.listListings({ airport: j.connection, kind: 'layover', maxMinutes: fit!.minutes }, { signal }))
-  const destination = useViaViaQuery<ListingList>(`destination:${j.destination}`,
-    (signal) => viavia.listListings({ airport: j.destination, kind: 'destination' }, { signal }))
+  const destination = useViaViaQuery<ListingList>(j.destination ? `destination:${j.destination}` : null,
+    (signal) => viavia.listListings({ airport: j.destination!, kind: 'destination' }, { signal }))
   const sample = viaviaUsesSampleData('listListings')
   const interests = interestsStore.get()
 
@@ -129,12 +133,12 @@ export function JourneyGuides({ j, rec }: { j: ResolvedJourney; rec: CityAccessR
         </>)}
       </div>
 
-      {/* destination guides */}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      {/* destination guides (a saved flight entered by hand may have no destination) */}
+      {j.destination && <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <h3 className="text-card font-semibold">Guides for {destCity}</h3>
         <GuideList q={destination} interests={interests} empty={`No ViaVia guides for ${destCity} yet.`} label={`Guides for ${destCity}`}
           onOpen={(guide) => setOpen({ guide })} />
-      </div>
+      </div>}
 
       <Portal><GuideSheet key={open ? `${open.guide.id}:${open.airport ?? ''}` : 'closed'} open={open} onClose={() => setOpen(null)} usableMin={j.layover.usableMin} /></Portal>
     </section>

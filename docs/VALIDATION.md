@@ -777,3 +777,27 @@ Production (11 Dec 2026, pushed `5eaf4f8..3b5acb8` with the owner's go-ahead; ne
 https://skystop.vercel.app at 390 × 844, Profile → Connect ViaVia (sample account) → `/connect/viavia/callback` (served
 by the `vercel.json` rewrite) → back on Profile, "Connected as @sample_traveller", wallet €8.50, URL `/`; Disconnect →
 token revoked; forged callback → "did not start in this tab", nothing stored. `/api/v1/health` still 200.
+
+### Fix: ViaVia guides on saved flights (11 Dec 2026)
+
+Problem: guides were only on Add flight → Find my journey. Home → View layover and My flights → saved flight both open
+the saved-flight screen (`PlanDetail`), which had none. Fix: `PlanDetail` renders the same `CityTime` (own panel, under
+the time budget) and `JourneyGuides` (after the itinerary and its buttons) through `tripFromPlan()`
+(`src/features/viavia/guideTrip.ts`), which takes usable time from `computeItinerary` (so a flight update counts) and the
+saved destination. The components now take a narrower `GuideTrip` type; a hand-entered flight with no destination
+shows no destination guides. Itinerary, budget, Explore activities, map and Edit plan are unchanged.
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npx vitest run` | 22 files passed, 1 skipped; **347 passed**, 1 skipped (+9 in `guideTrip.test.ts`) |
+| `npm run build` | built OK |
+
+Regression tests: for all four sample bookings, a flight saved the way Journey saves it gives the same connection,
+destination, usable time, arrival and city-time fit as Find my journey (500 / 108 / 40 not eligible / 170 min); a flight
+update changes it; no destination → no destination guides; Home and My flights still route to the saved-flight screen,
+and both it and Journey render `CityTime` and `JourneyGuides`.
+
+In-app browser, localhost:5173, 390 × 844: saved AXR7KD (guest account, normal save path); Home → View layover → "Time in
+Singapore 8h 20m", 4 layover guides, "Guides for Paris", sample-data labels, time budget and Explore activities still
+shown; My flights → saved flight → same, guide sheet opens; Find my journey BQ3LMV still shows 1h 48m and 1 Lisbon guide.

@@ -1,4 +1,7 @@
 import { ChevronLeft, ChevronRight, Compass, Map as MapIcon, MapPin, Pencil, Plane, Plus } from 'lucide-react'
+import { cityAccessFor } from '../data/cityAccess'
+import { CityTime, JourneyGuides } from '../features/viavia/JourneyGuides'
+import { tripFromPlan } from '../features/viavia/guideTrip'
 import { IMAGES, sized } from '../data/images'
 import { useApp } from '../store'
 import { ACTIVITIES, getAirport, isSupported } from '../data/mock'
@@ -130,6 +133,7 @@ export function PlanDetail({ id }: { id: string }) {
   // Every number below reads the flight as it is now (booking + any flight update); the booking itself is unchanged.
   const plan = computeItinerary(p)
   const v = flightView(p), impact = planningImpact(p)
+  const trip = tripFromPlan(p), access = cityAccessFor(p.airport)
   return (
     <div className="pb-8">
       <div className="ph relative h-[19rem] overflow-hidden">
@@ -152,6 +156,7 @@ export function PlanDetail({ id }: { id: string }) {
         </div>
         {impact && <UpdateLine i={impact} planned={items.length > 0} />}
         <BudgetHero n={plan.hero} overnight={isOvernight(new Date(v.arrival), new Date(v.departure))} />
+        {access && <CityTime j={trip} rec={access} inset={false} />}
         <PlanReview plan={p} onApply={async (r) => {
           const saved = await savePlan({ ...toDraft(p), activityIds: r.activityIds }, { fix: true })
           setNotice(`Plan updated: ${fmtDur(computeItinerary(saved).hero.remaining)} left to explore.`)
@@ -179,6 +184,8 @@ export function PlanDetail({ id }: { id: string }) {
           go({ name: 'builder' })
         }}>Edit plan</Button>}
         </div>
+        {/* the same ViaVia guides as Find my journey, for flights opened from Home or My flights */}
+        {(access || trip.destination) && <div className="mt-6"><JourneyGuides j={trip} rec={access} /></div>}
       </div>
       <ActivitySheet a={open} onClose={() => setOpen(null)} />
     </div>
