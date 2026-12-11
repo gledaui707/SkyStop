@@ -24,3 +24,15 @@ Demo is a five-minute happy flow only. Revision-conflict handling is out of the 
 - [x] Wire data layer into the Figma Make export.
 - [x] (superseded 2026-11-12: fresh Supabase project sgwbtgwccskqamzttczz set up and verified; PT409 conflict code in migration 002) old BLOCKER: restart the Supabase project (REST API not answering since ~02:00 UTC 2026-11-12); decide on docs/proposed-fix-conflict-errcode.sql.
 - [ ] Deploy to Vercel (no access from the build environment; steps in docs/DEPLOY_VERCEL.md) and verify save/refresh/edit on the public URL.
+
+## Assignment 3: SkyStop × ViaVia (integration path; presentation 18 Dec, report 23 Dec 2026)
+Scope: `docs/integration/INTEGRATION_VIAVIA.md`. Contracts: `docs/integration/viavia-v1.yaml`, `skystop-v1.yaml`.
+- [x] Milestone 1, A: `src/data/cityAccess.ts` for SIN, LIS, LHR, DXB; sources and labels approved by the student 11 Dec 2026.
+- [x] Milestone 1, B: `src/domain/cityTime.ts` (`timeInCity`, `LAYOVER_GUIDE_MIN = 60`), 21 unit tests.
+- [~] Milestone 1, E: `src/api/viavia.ts` client + labelled sample data, 73 contract/client tests. Health, listings and listing detail done; account, wallet, purchases and OAuth come with Milestones 3–4. Live endpoints: none switched on yet (CORS off).
+- [x] Milestone 1, G: Journey screen time in the city, layover/destination guides, guide sheet, loading/empty/error/waking states; checked at 390 px with AXR7KD, CJ8NWT, DH5PRZ (docs/VALIDATION.md).
+- [ ] Milestone 1 follow-ups: 320 px and keyboard pass of the new sheets; `test:e2e` / `test:layout` (Playwright not installed here).
+- [ ] Milestone 2, C + D: `api/v1/health`, `api/v1/airports/[iata]/city-access`, `vercel.json`, contract tests.
+- [ ] Milestone 3, F: OAuth PKCE connect, callback, Profile connection, 401 → connect again.
+- [ ] Milestone 4: purchase with Idempotency-Key, 402 top-up, 409/410/403, wallet top-up, My guides + PDF.
+- [ ] Milestone 5: testing evidence (contract both sides, ViaVia down/slow, auth, idempotency live, one-sided data, full regression suite).

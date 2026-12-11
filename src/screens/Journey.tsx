@@ -9,6 +9,8 @@ import { IMAGES, sized } from '../data/images'
 import { journeyDraft } from '../features/onboarding/handoff'
 import { ActionBar, Backdrop, Button, Header, cx } from '../components/ui'
 import { TimeRing } from '../components/BudgetHero'
+import { cityAccessFor } from '../data/cityAccess'
+import { CityTime, JourneyGuides } from '../features/viavia/JourneyGuides'
 
 const day = (local: string) => new Date(`${local.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
 const time = (local: string) => local.slice(11, 16)
@@ -114,6 +116,7 @@ export function JourneyOverview({ refCode }: { refCode: string }) {
     <div><Header title="Your journey" /><p className="p-6 text-center text-body text-muted-text">This journey is not available.</p></div>
   )
   const conn = getAirport(j.connection), supported = isSupported(j.connection)
+  const access = cityAccessFor(j.connection)
   const flight = journeyDraft(j)
   // The same sample journey is not saved twice: open the existing flight instead.
   const existing = plans.find((p) => p.bookingRef === j.ref && p.airport === j.connection && p.arrival.slice(0, 16) === j.layover.arrivalLocal.slice(0, 16))
@@ -217,7 +220,10 @@ export function JourneyOverview({ refCode }: { refCode: string }) {
           <p className="mt-3 text-sub text-muted-text">{fmtDur(j.layover.totalMin)} layover − {fmtDur(j.layover.bufferMin)} planning buffer = <b className="text-ink">{fmtDur(j.layover.usableMin)} usable</b></p>
           <p className="mt-3 flex gap-2.5 border-t border-line pt-3 text-cap text-muted-text"><Info size={16} aria-hidden="true" className="mt-px shrink-0 text-accent-dark" />
             <span>The buffer keeps time free for airport procedures: leaving the aircraft, transfer security or passport control, walking to the gate and boarding.</span></p>
+          {access && <CityTime j={j} rec={access} />}
         </section>
+
+        <JourneyGuides j={j} rec={access} />
       </div>
       <ActionBar>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">

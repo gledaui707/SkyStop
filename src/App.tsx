@@ -17,6 +17,7 @@ import { Profile } from './screens/Profile'
 import { AccountAccess } from './features/access/AccountAccess'
 import { cx } from './components/ui'
 import { SSLoader } from './features/splash/SSLoader'
+import { viaviaWaker } from './api/viavia'
 
 function Screen() {
   const { route: r } = useApp()
@@ -183,5 +184,7 @@ function GuestTransition() {
 }
 
 export default function App() {
+  // Wake ViaVia's server (Render sleeps when idle; ~50 s cold start) while the traveller is still on the first screens.
+  useEffect(() => { void viaviaWaker.ensureAwake() }, [])
   return <AppProvider><div aria-hidden="true" className="ambient" /><Shell /><GuestTransition /></AppProvider>
 }

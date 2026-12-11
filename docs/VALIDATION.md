@@ -611,3 +611,66 @@ waits for animated transitions; SPEC/README/ARCHITECTURE/REQUIREMENTS/DEMO_SCRIP
   (reduced motion); `node tests/e2e/layout-audit.mjs` at 320/375/390/430 px: 0 issues. Screenshots checked at 390 and
   320 px. Remote (Unsplash) activity photos are blocked in the test environment, so tiles were reviewed with the
   category-icon placeholder. Not verified on the live site; hosted tests not run (owner approval required).
+
+## Assignment 3: SkyStop × ViaVia integration
+
+### Milestone 1: time in the city and ViaVia guides on the Journey screen (11 Dec 2026)
+
+Scope: plan pieces A, B, E and G (Journey screen only) from `docs/integration/INTEGRATION_VIAVIA.md`. No Supabase
+schema or data changes; no push.
+
+- **A, `src/data/cityAccess.ts`.** SIN, LIS, LHR, DXB in the `CityAccess` shape of `skystop-v1.yaml`, with
+  `verification` per value, `sources` (URLs) and the wording each source gives. Values approved by the student on
+  11 Dec 2026 before use. Official: SIN taxi 20–30 (Changi Airport), LIS metro 18–31 (Metro de Lisboa), LHR Elizabeth
+  line 27–40 (heathrowexpress.com, heathrow.com). Planning estimates: all passport-control allowances (SIN/LIS/DXB 30,
+  LHR 45 based on the Border Force 45-minute service standard) and DXB travel 25–35 (no official journey time exists;
+  Dubai Airports gives metro hours and 24/7 taxis only). Limitations: no source page shows a "last updated" date;
+  Changi and Metro de Lisboa give the airport-to-city direction only, and the same figure is used for the way back.
+- **B, `src/domain/cityTime.ts`.** `timeInCity` = usable − to.max − from.max − 2 × immigration, floored at 0;
+  `LAYOVER_GUIDE_MIN = 60`. Sample bookings: AXR7KD (SIN) 500 min, BQ3LMV (LIS) 108, CJ8NWT (LHR) 40 (no layover
+  guides), DH5PRZ (DXB) 170.
+- **E, `src/api/viavia.ts` + `viavia.mock.ts`.** Typed client for `viavia-v1.yaml`: base URL, 15 s request timeout,
+  errors parsed by `error.code` (plus client codes timeout / network / bad_response / http_error), `Retry-After` on 429,
+  `/health` wake on app start with a "waking" state (5 s first try, then up to 75 s). Live or sample data per operation
+  (`VITE_VIAVIA_LIVE`, `VITE_VIAVIA_MOCK`, `?viavia=mock|live`), default all sample data because ViaVia has only
+  `/health` live and CORS is not on yet. Sample guides are labelled in the data and on screen. Mock scenarios
+  (`?viavia_scenario=cold|down|empty|error|slow`) exercise the states. Account, wallet, purchase and OAuth endpoints
+  follow in Milestones 3 and 4.
+- **G, Journey screen.** "Time in {city}" inside the time budget (formula, mode, official/estimate labels, sources
+  sheet with links), "ViaVia guides for a few hours in {city}" or the reason there are none, "Guides for {city}" for
+  the destination, night-time note for layovers starting 22:00–05:00, guide detail sheet (description, ViaVia's
+  minimum layover against SkyStop's usable layover, price). Guides are ordered by the traveller's interests using the
+  agreed category mapping, never hidden. ViaVia is woken on app start (`App.tsx`).
+
+Commands and results (macOS, Node 24.13.0):
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0, no errors |
+| `npx vitest run` | 19 files passed, 1 skipped (hosted); **280 passed**, 1 skipped. Was 175 before; +105 new: `src/domain/cityTime.test.ts` 21, `src/api/viavia.contract.test.ts` 47, `src/api/viavia.test.ts` 26, `src/features/viavia/guides.test.ts` 11 |
+| `npm run build` | built OK (tsc clean); existing >500 kB chunk warning unchanged |
+| `npm run test:e2e`, `npm run test:layout` | **not run**: Playwright is not installed on this machine (the scripts take it from the environment). Planned for Milestone 5. |
+
+Contract tests (`viavia.contract.test.ts`) load `docs/integration/viavia-v1.yaml` and validate with Ajv (JSON Schema
+2020-12 + formats): the contract's own examples; every sample guide as `GuideSummary` and `GuideDetail` (with and
+without an airport); listing 42 equals the contract example field for field; every mock response for 8 airport/kind
+combinations as `ListingList` plus the contract rules (city match, layover ≤ max_minutes, rating-then-newest order,
+hidden guides never listed); unknown airport equals the contract's `unknown_airport` example; 8 error cases (400
+`invalid_param` ×6, 404 `not_found`, 410 `listing_unavailable`) as `Error` with a status the contract documents and a
+code from its list; `API-Version: 1` on every response. A manual probe confirmed the validator rejects a guide with a
+missing field and a price without two decimals.
+
+Manual check in the browser at 390 × 844 (Vite dev server, sample data):
+- AXR7KD: time in Singapore 8h 20m ("Time for the city"); 6 Singapore layover guides (4 shown, "Show all 6 guides");
+  3 Paris guides; guide sheet for "48 hours in Paris" and "Hawker lunch in Chinatown"; sources sheet with links.
+- CJ8NWT: time in London 40m ("Too short for the city"); "No layover guides: … about 40m in London … Guides start at
+  1h"; 2 Singapore destination guides.
+- DH5PRZ: night-time note (lands 00:45); 2 Dubai layover guides; "No ViaVia guides for Tokyo yet." empty state.
+- States: `cold` showed "ViaVia is waking up…" with skeletons, then the guides; `error` showed "… could not load" with
+  "Try again" for both lists; `down` showed waking, then both errors after about 10 s.
+- Fixed during review: sheets opened inside the page (an animated ancestor trapped `position: fixed`; sheets now render
+  on `<body>`), "SkyStop" lower-cased in the source labels, the guide cover placeholder collapsing to zero height, and
+  the minimum-layover sentence comparing ViaVia's whole-layover figure with time in the city (now with the usable
+  layover).
+- Not checked yet: 320 px width, keyboard-only pass through the new sheets, screen reader, live ViaVia (no endpoint
+  besides `/health` is live and CORS is off).
