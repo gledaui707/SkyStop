@@ -714,3 +714,20 @@ Not verified yet: the real Vercel deployment (nothing pushed). The Vercel docs d
 for non-Next projects or `.js` extensions under ESM; both are handled defensively and are first on the post-deploy
 check (`npm run test:contract:live` against https://skystop.vercel.app). Timing safety is by construction
 (`timingSafeEqual` on fixed-length digests), not measured.
+
+### Milestones 1–2 on production (11 Dec 2026)
+
+Pushed `main` to GitHub (`3c28285..f6602c8`) with the owner's go-ahead; Vercel deployed it in about 30 s
+(`/api/v1/health` went from 404 to 200). Checked on https://skystop.vercel.app:
+
+| Check | Result |
+|---|---|
+| `curl https://skystop.vercel.app/api/v1/health` | 200 `{"status":"ok","version":"1.0.0"}`, `API-Version: 1`, `application/json` |
+| `GET /api/v1/airports/{SIN,sin,CDG}/city-access`, no key / wrong key | 500 `internal_error` "not configured": `CITY_ACCESS_API_KEY` is not set in Vercel yet, so the API fails closed as designed. This also shows the `[iata]` function route and its `.js` imports work on Vercel. |
+| `GET /connect/viavia/callback` | 200 `text/html`, the app's `index.html` (rewrite works) |
+| `GET /` | 200 |
+| Journey screen, AXR7KD, 390 × 844 (in-app browser) | "Time in Singapore 8h 20m", 4 of 6 Singapore layover guides shown, "Sample data" labels present |
+| Console errors | 7 × `ERR_BLOCKED_BY_CLIENT`: the sample guides' placeholder cover URLs (`example.supabase.co`), which never load; the coral placeholder is shown instead. No script errors. |
+
+Still to do on production: set `CITY_ACCESS_API_KEY` in Vercel, redeploy, then
+`CITY_ACCESS_API_KEY=… npm run test:contract:live` (the owner runs it locally so the key stays off this log).
