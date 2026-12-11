@@ -5,6 +5,8 @@ import { getSupabase } from '../api/client'
 import { avatarUrl, createAccount, removeAvatar, signIn, signOut, updateName, uploadAvatar } from '../api/account'
 import { ensureGuestSession } from '../api/session'
 import { deleteProfile, saveProfile } from '../api/repositories'
+import { ViaViaAccount } from '../features/viavia/ViaViaAccount'
+import { viaviaConnect } from '../features/viavia/connect'
 import { Button, Header, InfoTip, Notice, cx, inputCls, SectionHeader, Sheet, Surface } from '../components/ui'
 import { AboutData } from '../components/AboutData'
 import { DemoControls } from '../features/flightUpdates/DemoControls'
@@ -77,7 +79,7 @@ export function Profile() {
     const p = await saveProfile(sb, { nationality: nationality.trim() || null, residence: residence.trim() || null })
     setProfile(p); setEditingDocs(false); await refreshAccount()
   })
-  const logOut = () => run(async () => { await signOut(sb); setMode(null); setSent(null); await refreshAccount() })
+  const logOut = () => run(async () => { await viaviaConnect.disconnect(); await signOut(sb); setMode(null); setSent(null); await refreshAccount() })
   const saveName = () => run(async () => { await ensureGuestSession(sb); await updateName(sb, name); await refreshAccount() })
   const pickPhoto = async (f: File | undefined) => {
     if (!f || photoBusy) return
@@ -198,6 +200,8 @@ export function Profile() {
             </form>
           )}
         </section>
+
+        <ViaViaAccount />
 
         <section aria-label="Settings" className="grid gap-3">
           <SectionHeader kind="label">Settings</SectionHeader>

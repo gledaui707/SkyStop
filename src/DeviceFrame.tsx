@@ -36,9 +36,15 @@ export function DeviceFrame() {
     app.current?.contentDocument?.documentElement.classList.toggle('in-device-frame', mobile)
   }, [mobile])
 
-  const q = new URLSearchParams(window.location.search)
-  q.set('embedded', '1')
-  const src = `${window.location.pathname}?${q.toString()}`
+  // Built once: the app frame keeps its screen while the page around it changes. ViaVia's redirect lands on this page,
+  // so the frame gets the callback, and the address bar drops the one-time code and state.
+  const [src] = useState(() => { const q = new URLSearchParams(window.location.search); q.set('embedded', '1'); return `${window.location.pathname}?${q.toString()}` })
+  useEffect(() => {
+    if (!/^\/connect\/viavia\/callback\/?$/.test(window.location.pathname)) return
+    const q = new URLSearchParams(window.location.search)
+    for (const k of ['code', 'state', 'error', 'error_description', 'iss']) q.delete(k)
+    history.replaceState(null, '', q.toString() ? `/?${q}` : '/')
+  }, [])
   const outerWidth = SCREEN_W + BEZEL * 2
   const outerHeight = SCREEN_H + BEZEL * 2
   return (

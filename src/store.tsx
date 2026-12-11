@@ -1,5 +1,6 @@
 import { flushSync } from 'react-dom'
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { isCallbackPath, viaviaConnect } from './features/viavia/connect'
 import type { Draft, Plan } from './data/types'
 import { guestStore } from './data/mock'
 import { loadCatalogue } from './data/catalogue'
@@ -45,12 +46,14 @@ export type Route =
   | { name: 'flights' }
   /** `auth` opens the account form directly (from Account Access). */
   | { name: 'profile'; auth?: 'create' | 'signin' }
+  /** ViaVia's redirect back after the account-linking consent page (/connect/viavia/callback?code=…&state=…). */
+  | { name: 'viaviaCallback'; search: string }
 
 export type Tab = 'home' | 'airports' | 'plans'
 export const tabOf = (r: Route): Tab | null => {
   switch (r.name) {
     case 'welcome': case 'access': return null
-    case 'discover': case 'flights': case 'profile': case 'find': case 'trip': case 'booking': case 'journey': case 'results': case 'flight': case 'compare': return 'home'
+    case 'discover': case 'flights': case 'profile': case 'viaviaCallback': case 'find': case 'trip': case 'booking': case 'journey': case 'results': case 'flight': case 'compare': return 'home'
     case 'airports': case 'airport': return 'airports'
     case 'plans': case 'plan': case 'builder': return 'plans'
     default: return null
@@ -146,7 +149,18 @@ function init() {
   // The onboarding's plan, kept while Account Access is open (survives a reload or an email sign-in link).
   const handoff = access ? handoffStore.get<Route>() : null
   if (!access) handoffStore.clear()
-  return { hint, welcomed, access, handoff }
+  // ViaVia sent the tab back after the consent page: exchange the code now (once), and take code and state out of the
+  // address bar so a reload or a shared link never carries them.
+  let viaviaCallback: string | null = null
+  if (isCallbackPath(window.location.pathname)) {
+    viaviaCallback = window.location.search
+    void viaviaConnect.complete(viaviaCallback)
+    const keep = new URLSearchParams(viaviaCallback)
+    for (const k of ['code', 'state', 'error', 'error_description', 'iss']) keep.delete(k)
+    const rest = keep.toString()
+    history.replaceState(history.state, '', rest ? `/?${rest}` : '/')
+  }
+  return { hint, welcomed, access, handoff, viaviaCallback }
 }
 
 /** Screen-to-screen motion with the View Transitions API: pushes slide in from the trailing edge, back slides out,
@@ -172,7 +186,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshAccountRef = useRef<(() => Promise<void>) | null>(null)
   const [boot] = useState(init)
   const [welcomed, setWelcomed] = useState(boot.welcomed)
-  const [stack, setStack] = useState<Route[]>([!boot.welcomed ? { name: 'welcome' } : boot.access ? { name: 'access', then: boot.handoff?.then } : { name: 'discover' }])
+  const [stack, setStack] = useState<Route[]>(boot.viaviaCallback !== null
+    ? [{ name: 'discover' }, { name: 'viaviaCallback', search: boot.viaviaCallback }]
+    : [!boot.welcomed ? { name: 'welcome' } : boot.access ? { name: 'access', then: boot.handoff?.then } : { name: 'discover' }])
   const [plans, setPlans] = useState<Plan[]>([])
   const [catalogue, setCatalogue] = useState<LoadState>({ status: 'loading' })
   const [plansState, setPlansState] = useState<LoadState>({ status: 'loading' })

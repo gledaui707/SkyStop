@@ -9,7 +9,9 @@
 //   VITE_VIAVIA_MOCK=1                                   force every operation to the sample data
 //   VITE_VIAVIA_BASE_URL=…                               default https://viavia.onrender.com/api/v1
 //   ?viavia=mock | ?viavia=live                          override for this page load
-//   ?viavia_scenario=cold|down|empty|error|slow          mock only: exercise the waking / error / empty states
+//   VITE_VIAVIA_CONNECT_URL=…                            default <base origin>/connect (the OAuth consent page)
+//   ?viavia=mock | ?viavia=live                          override for this browser tab (kept across the OAuth redirect)
+//   ?viavia_scenario=cold|down|empty|error|slow|declined mock only: exercise the waking / error / empty / declined states
 import { createMockTransport, type MockScenario } from './viavia.mock'
 
 // ---- Contract types (viavia-v1.yaml components/schemas) -------------------------------------------------------------
@@ -74,7 +76,9 @@ export type Transport = (url: string, init: RequestInit) => Promise<Response>
 
 // ---- Configuration ------------------------------------------------------------------------------------------------
 export const VIAVIA_DEFAULT_BASE = 'https://viavia.onrender.com/api/v1'
-export interface ViaViaConfig { baseUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }
+export interface ViaViaConfig { baseUrl: string; connectUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }
+/** OAuth client id registered at ViaVia (SPEC 3.8 `ApiClient`). */
+export const VIAVIA_CLIENT_ID = 'skystop'
 
 /** Reads the build env and the page's query string. Exported for tests. */
 export function resolveConfig(env: Record<string, string | undefined>, search = ''): ViaViaConfig {
@@ -86,8 +90,9 @@ export function resolveConfig(env: Record<string, string | undefined>, search = 
   if (q.get('viavia') === 'mock') live = new Set()
   if (q.get('viavia') === 'live') live = new Set(OPERATIONS)
   const s = q.get('viavia_scenario')
-  const scenario: MockScenario = s === 'cold' || s === 'down' || s === 'empty' || s === 'error' || s === 'slow' ? s : 'normal'
-  return { baseUrl, live, scenario }
+  const scenario: MockScenario = s === 'cold' || s === 'down' || s === 'empty' || s === 'error' || s === 'slow' || s === 'declined' ? s : 'normal'
+  const connectUrl = env.VITE_VIAVIA_CONNECT_URL || `${new URL(baseUrl).origin}/connect`
+  return { baseUrl, connectUrl, live, scenario }
 }
 
 // ---- Client -------------------------------------------------------------------------------------------------------
@@ -97,6 +102,8 @@ interface Req {
   query?: Record<string, string | number | undefined>
   json?: unknown
   form?: Record<string, string>
+  /** Bearer token of the connected ViaVia account. A 401 on a request with a token calls the unauthorized handler. */
+  token?: string
   headers?: Record<string, string>
   timeoutMs?: number
   signal?: AbortSignal
@@ -111,12 +118,14 @@ export interface ClientOptions { config: ViaViaConfig; liveFetch?: Transport; mo
 
 export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), mockFetch = createMockTransport(config.scenario) }: ClientOptions) {
   const sourceOf = (op: Operation): Source => (config.live.has(op) ? 'live' : 'mock')
+  let onUnauthorized: (() => void) | null = null
 
   async function request<T>(op: Operation, path: string, r: Req = {}): Promise<Result<T>> {
     const source = sourceOf(op)
     const url = new URL(config.baseUrl + path)
     for (const [k, v] of Object.entries(r.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v))
     const headers: Record<string, string> = { Accept: 'application/json', ...r.headers }
+    if (r.token) headers.Authorization = `Bearer ${r.token}`
     let body: string | undefined
     if (r.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(r.json) }
     if (r.form) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(r.form).toString() }
@@ -143,6 +152,7 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
     if (text) { try { parsed = JSON.parse(text) } catch { /* not JSON */ } }
     if (!res.ok) {
       const ra = Number(res.headers.get('Retry-After'))
+      if (res.status === 401 && r.token) onUnauthorized?.()
       if (isErrorBody(parsed)) throw new ViaViaError(parsed.error.code, parsed.error.message, res.status, parsed.error.details ?? {}, Number.isFinite(ra) && ra > 0 ? ra : undefined)
       throw new ViaViaError('http_error', `ViaVia answered ${res.status}.`, res.status)
     }
@@ -159,6 +169,8 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
   return {
     config,
     sourceOf,
+    /** Called when ViaVia rejects the stored token (401): the account link is broken and must be made again. */
+    setUnauthorizedHandler(f: (() => void) | null) { onUnauthorized = f },
     health: (o: { timeoutMs?: number; signal?: AbortSignal } = {}) =>
       request<Health>('getHealth', '/health', o).then((r) => expect(r, (d) => d?.status === 'ok')),
     /** Guides for the city of `airport`. For `layover`, `maxMinutes` is required (time in the city, 1–1440). */
@@ -170,9 +182,19 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
     },
     /** One guide with its description. `airport` lets ViaVia compute `min_layover_minutes`. */
     getListing: (id: number, p: { airport?: string; token?: string } = {}, o: { signal?: AbortSignal } = {}) =>
-      request<GuideDetail>('getListing', `/listings/${encodeURIComponent(String(id))}`, {
-        query: { airport: p.airport }, headers: p.token ? { Authorization: `Bearer ${p.token}` } : undefined, ...o,
-      }).then((r) => expect(r, (d) => typeof d?.id === 'number' && typeof d.description === 'string')),
+      request<GuideDetail>('getListing', `/listings/${encodeURIComponent(String(id))}`, { query: { airport: p.airport }, token: p.token, ...o })
+        .then((r) => expect(r, (d) => typeof d?.id === 'number' && typeof d.description === 'string')),
+    /** The connected user and wallet balance. */
+    getMe: (token: string, o: { signal?: AbortSignal } = {}) =>
+      request<Me>('getMe', '/me', { token, ...o }).then((r) => expect(r, (d) => typeof d?.username === 'string' && typeof d.wallet_balance_eur === 'string')),
+    /** OAuth 2.0 authorization code + PKCE exchange (form-encoded, RFC 6749 4.1.3 / RFC 7636). */
+    exchangeToken: (p: { code: string; redirectUri: string; codeVerifier: string }, o: { timeoutMs?: number; signal?: AbortSignal } = {}) =>
+      request<TokenResponse>('exchangeToken', '/oauth/token', {
+        method: 'POST', form: { grant_type: 'authorization_code', code: p.code, redirect_uri: p.redirectUri, client_id: VIAVIA_CLIENT_ID, code_verifier: p.codeVerifier }, ...o,
+      }).then((r) => expect(r, (d) => typeof d?.access_token === 'string' && d.token_type === 'Bearer' && typeof d.username === 'string' && Number.isFinite(d.expires_in))),
+    /** Disconnect: revokes the token. Always 204 at ViaVia, also for a token that was already invalid. */
+    revokeToken: (token: string, o: { timeoutMs?: number } = {}) =>
+      request<void>('revokeToken', '/oauth/revoke', { method: 'POST', token, ...o }),
   }
 }
 export type ViaViaClient = ReturnType<typeof createViaViaClient>
@@ -223,8 +245,20 @@ export function createWaker(client: Pick<ViaViaClient, 'health'>, o: WakeOptions
 
 // ---- App instance -------------------------------------------------------------------------------------------------
 const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {}
-const search = typeof location !== 'undefined' ? location.search : ''
-export const viaviaConfig = resolveConfig(env, search)
+/** The ?viavia= and ?viavia_scenario= overrides, kept for this tab so they survive the OAuth redirect. */
+function overrideSearch(): string {
+  if (typeof location === 'undefined') return ''
+  const KEY = 'skystop.viavia.overrides.v1'
+  const q = new URLSearchParams(location.search)
+  const keep = new URLSearchParams()
+  for (const k of ['viavia', 'viavia_scenario']) { const v = q.get(k); if (v) keep.set(k, v) }
+  try {
+    if ([...keep.keys()].length) sessionStorage.setItem(KEY, keep.toString())
+    else return sessionStorage.getItem(KEY) ?? ''
+  } catch { /* storage blocked: this page load only */ }
+  return keep.toString()
+}
+export const viaviaConfig = resolveConfig(env, overrideSearch())
 export const viavia = createViaViaClient({ config: viaviaConfig })
 // Sample data answers at once, so its waking states only need a short deadline (the "down" scenario ends quickly).
 export const viaviaWaker = createWaker(viavia, viaviaConfig.live.has('getHealth') ? {} : { firstTimeoutMs: 3_000, retryTimeoutMs: 5_000, deadlineMs: 12_000, pauseMs: 1_000 })

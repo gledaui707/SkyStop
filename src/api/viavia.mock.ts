@@ -8,7 +8,7 @@
 import { CITY_ACCESS, isCityAccessAirport } from '../data/cityAccess'
 import type { City, GuideDetail, GuideSummary, ListingList } from './viavia'
 
-export type MockScenario = 'normal' | 'cold' | 'down' | 'empty' | 'error' | 'slow'
+export type MockScenario = 'normal' | 'cold' | 'down' | 'empty' | 'error' | 'slow' | 'declined'
 
 /** Airport → IATA city, as ViaVia resolves it (sample: only the airports in SkyStop's sample bookings). */
 export const MOCK_AIRPORT_CITY: Record<string, City> = {
@@ -91,6 +91,53 @@ export function mockListing(id: number, airport?: string): GuideDetail | 'not_fo
   return { ...summary(f, airport), description: f.description }
 }
 
+// ---- Sample ViaVia account (OAuth, /me, revoke) ----------------------------------------------------------------------
+// SAMPLE DATA. Stands in for ViaVia's consent page, AuthCode and ApiToken tables (SPEC 3.9, 3.10) until the real
+// endpoints are live. Kept in localStorage so it survives the redirect back to /connect/viavia/callback; the
+// SkyStop side (PKCE, state check, token storage, 401 handling) runs exactly as it will against ViaVia.
+export const MOCK_USERNAME = 'sample_traveller'
+export const MOCK_CODE_TTL_MS = 5 * 60_000 // ViaVia: code valid 5 minutes, single use
+export const MOCK_TOKEN_TTL_S = 30 * 24 * 3600 // ViaVia: token valid 30 days
+/** The redirect URIs SkyStop asked ViaVia to register (INTEGRATION_VIAVIA.md); anything else is refused, as on ViaVia. */
+export const MOCK_REGISTERED_REDIRECTS = ['https://skystop.vercel.app/connect/viavia/callback', 'http://localhost:5173/connect/viavia/callback']
+
+export interface MockAccountDb {
+  codes: Record<string, { challenge: string; redirectUri: string; expiresAt: number; used: boolean }>
+  tokens: Record<string, { username: string; expiresAt: number; revoked: boolean }>
+  wallet: string
+}
+export interface MockStore { load(): MockAccountDb; save(db: MockAccountDb): void }
+const emptyDb = (): MockAccountDb => ({ codes: {}, tokens: {}, wallet: '8.50' })
+export const memoryStore = (db = emptyDb()): MockStore => ({ load: () => db, save: (d) => { db = d } })
+const DB_KEY = 'skystop.viavia.sample-account.v1'
+export const browserStore: MockStore = {
+  load() { try { return { ...emptyDb(), ...JSON.parse(localStorage.getItem(DB_KEY) || '{}') } } catch { return emptyDb() } },
+  save(db) { try { localStorage.setItem(DB_KEY, JSON.stringify(db)) } catch { /* storage blocked */ } },
+}
+const defaultStore = (): MockStore => (typeof localStorage === 'undefined' ? memoryStore() : browserStore)
+
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const randomToken = (prefix: string) => prefix + b64url(crypto.getRandomValues(new Uint8Array(24)))
+const s256 = async (verifier: string) => b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
+
+/** ViaVia's consent page, as the sample account answers it: approves (or declines in the "declined" scenario) and
+ *  returns the URL ViaVia would redirect to. An unknown client or redirect URI throws (ViaVia shows an error page). */
+export function mockAuthorize(authorizeUrl: string, { scenario = 'normal' as MockScenario, store = defaultStore(), now = Date.now() } = {}): string {
+  const q = new URL(authorizeUrl).searchParams
+  const redirectUri = q.get('redirect_uri') ?? ''
+  if (q.get('client_id') !== 'skystop' || !MOCK_REGISTERED_REDIRECTS.includes(redirectUri)) throw new Error('ViaVia does not know this client or redirect address.')
+  if (q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256' || !q.get('code_challenge')) throw new Error('ViaVia refused the request: PKCE (S256) is required.')
+  const back = new URL(redirectUri)
+  back.searchParams.set('state', q.get('state') ?? '')
+  if (scenario === 'declined') { back.searchParams.set('error', 'access_denied'); return back.toString() }
+  const code = randomToken('mock_code_')
+  const db = store.load()
+  db.codes[code] = { challenge: q.get('code_challenge')!, redirectUri, expiresAt: now + MOCK_CODE_TTL_MS, used: false }
+  store.save(db)
+  back.searchParams.set('code', code)
+  return back.toString()
+}
+
 // ---- Transport: answers like the HTTP API, with the same status codes, headers and error bodies -------------------------
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'API-Version': '1', ...headers } })
@@ -106,7 +153,15 @@ const wait = (ms: number, signal?: AbortSignal | null) => new Promise<void>((res
 const AIRPORT = /^[A-Z]{3}$/
 
 /** A fetch-compatible function serving the sample data. `delayMs` simulates network time (0 in tests). */
-export function createMockTransport(scenario: MockScenario = 'normal', { delayMs = 350 }: { delayMs?: number } = {}) {
+export function createMockTransport(scenario: MockScenario = 'normal', { delayMs = 350, store = defaultStore(), now = () => Date.now() }: { delayMs?: number; store?: MockStore; now?: () => number } = {}) {
+  const unauthorized = () => err(401, 'unauthorized', 'Connect your ViaVia account again.', {}, { 'WWW-Authenticate': 'Bearer' })
+  /** The sample account's user for a bearer token, or null (missing, unknown, expired or revoked). */
+  const userFor = (init: RequestInit) => {
+    const m = new Headers(init.headers).get('Authorization')?.match(/^Bearer (.+)$/)
+    const t = m ? store.load().tokens[m[1]] : undefined
+    return t && !t.revoked && t.expiresAt > now() ? t : null
+  }
+  const hasAuth = (init: RequestInit) => new Headers(init.headers).has('Authorization')
   let wakeAt = 0 // cold scenario: ViaVia "wakes up" 9 s after the first health check
   return async (url: string, init: RequestInit = {}): Promise<Response> => {
     const signal = init.signal
@@ -121,6 +176,34 @@ export function createMockTransport(scenario: MockScenario = 'normal', { delayMs
     }
 
     await wait(scenario === 'slow' ? 4_000 : delayMs, signal)
+
+    // OAuth and account (SPEC I-07 – I-09); not affected by the listing error scenario
+    if (path === '/oauth/token' && init.method === 'POST') {
+      const f = new URLSearchParams(typeof init.body === 'string' ? init.body : '')
+      const [grant, code, redirectUri, clientId, verifier] = ['grant_type', 'code', 'redirect_uri', 'client_id', 'code_verifier'].map((k) => f.get(k) ?? '')
+      if (grant !== 'authorization_code' || !code || !redirectUri || !clientId || !verifier) return err(400, 'invalid_request', 'A field is missing, or grant_type is not authorization_code.')
+      const db = store.load()
+      const c = db.codes[code]
+      const ok = c && !c.used && c.expiresAt > now() && clientId === 'skystop' && c.redirectUri === redirectUri && verifier.length >= 43 && verifier.length <= 128 && (await s256(verifier)) === c.challenge
+      if (c) c.used = true // single use, also when the exchange fails
+      if (!ok) { store.save(db); return err(400, 'invalid_grant', 'The authorization code is invalid or expired.') }
+      const token = randomToken('vv_at_mock_')
+      db.tokens[token] = { username: MOCK_USERNAME, expiresAt: now() + MOCK_TOKEN_TTL_S * 1000, revoked: false }
+      store.save(db)
+      return json(200, { access_token: token, token_type: 'Bearer', expires_in: MOCK_TOKEN_TTL_S, scope: 'guides purchases wallet', username: MOCK_USERNAME })
+    }
+    if (path === '/oauth/revoke' && init.method === 'POST') {
+      const m = new Headers(init.headers).get('Authorization')?.match(/^Bearer (.+)$/)
+      const db = store.load()
+      if (m && db.tokens[m[1]]) { db.tokens[m[1]].revoked = true; store.save(db) }
+      return new Response(null, { status: 204, headers: { 'API-Version': '1' } })
+    }
+    if (path === '/me') {
+      const u = userFor(init)
+      if (!u) return unauthorized()
+      return json(200, { username: u.username, wallet_balance_eur: store.load().wallet })
+    }
+
     if (scenario === 'error') return err(500, 'internal_error', 'Something went wrong on ViaVia.')
 
     if (path === '/listings') {
@@ -149,10 +232,12 @@ export function createMockTransport(scenario: MockScenario = 'normal', { delayMs
       const r = mockListing(id, airport)
       if (r === 'not_found') return err(404, 'not_found', 'Guide not found.')
       if (r === 'unavailable') return err(410, 'listing_unavailable', 'This guide is no longer sold on ViaVia.', { listing_id: id })
+      // Optional token: a bad one is a 401 (SkyStop learns the link is broken); a good one adds `purchased`.
+      if (hasAuth(init)) { if (!userFor(init)) return unauthorized(); return json(200, { ...r, purchased: false }) }
       return json(200, r)
     }
 
-    // Account, wallet, purchases and OAuth are added with Milestones 3 and 4.
+    // Wallet top-ups, purchases and the PDF are added with Milestone 4.
     return err(404, 'not_found', `The sample data does not serve ${path} yet.`)
   }
 }

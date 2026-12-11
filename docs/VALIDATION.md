@@ -731,3 +731,44 @@ Pushed `main` to GitHub (`3c28285..f6602c8`) with the owner's go-ahead; Vercel d
 
 Still to do on production: set `CITY_ACCESS_API_KEY` in Vercel, redeploy, then
 `CITY_ACCESS_API_KEY=… npm run test:contract:live` (the owner runs it locally so the key stays off this log).
+
+### Milestone 3: ViaVia account linking (11 Dec 2026)
+
+Scope: plan piece F (and the Profile part of G). ViaVia's `/connect`, `/oauth/token`, `/oauth/revoke` and `/me` are not
+live yet, so they run against the sample account in `src/api/viavia.mock.ts` (labelled "Sample account" in the UI).
+SkyStop's side (PKCE, `state`, redirect, callback route, token storage, revoke, 401 handling) is the code that will run
+live; switching is `VITE_VIAVIA_LIVE=exchangeToken,revokeToken,getMe`. No Supabase changes, no push.
+
+- `src/features/viavia/connect.ts`: PKCE S256 (`crypto.subtle`, 64-char verifier), random `state`, verifier in
+  `sessionStorage` (this tab), whole tab sent to `https://viavia.onrender.com/connect?client_id=skystop&redirect_uri=…&
+  response_type=code&code_challenge=…&code_challenge_method=S256&state=…`. Callback: `state` must match or nothing is
+  exchanged; pending sign-ins expire after 10 min; one exchange per callback (React StrictMode safe); code and state
+  removed from the address bar at start-up. Token + username + expiry in `localStorage` (this browser). Disconnect:
+  `POST /oauth/revoke`, token forgotten even if ViaVia cannot be reached. Any 401 to a request that carried the token,
+  or a token past 30 days → "Connection ended / Connect again". Signing out of SkyStop also disconnects ViaVia.
+- Routes: `/connect/viavia/callback` → `viaviaCallback` screen (spinner, then back to where the traveller started with
+  "Connected to ViaVia as @user", or an error with Try again / Back to SkyStop). Desktop device frame: the top window
+  navigates, so ViaVia's page is never framed.
+- Profile: "ViaVia" section (connect, "Connected as @user", wallet balance from `/me`, disconnect, connect again).
+- Redirect URIs: `https://skystop.vercel.app/connect/viavia/callback`, `http://localhost:5173/connect/viavia/callback`.
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npx vitest run` | 21 files passed, 1 skipped; **338 passed**, 1 skipped (+23 `connect.test.ts`, +5 contract) |
+| `npm run build` | built OK |
+
+Tests cover: RFC 7636 Appendix B S256 vector; authorize URL has exactly the contract's parameters; full start → consent
+→ callback → connected; verifier only in sessionStorage and removed after use; wrong `state` and a callback this tab did
+not start are rejected with no token request; declined consent; double callback exchanges once; code > 5 min →
+`invalid_grant`; callback > 10 min not exchanged; reused code, wrong verifier, wrong redirect URI → `invalid_grant`;
+unregistered redirect refused; revoke → 204 then 401; disconnect while ViaVia is down; 401 → ended state; bad token on
+`GET /listings/{id}` → 401 → ended; 401 without a token does not end the link; 30-day expiry; corrupt storage. Contract:
+`TokenRequest`, `TokenResponse`, `Me`, `Error` (`invalid_grant`, `invalid_request`), the `Unauthorized` example, 204 revoke.
+
+In-app browser, localhost:5173, 390 × 844 (sample account): Profile → Connect ViaVia → callback → back on Profile with
+toast "Connected to ViaVia as @sample_traveller", URL `/`, verifier gone; wallet €8.50 (sample); token revoked on the
+sample ViaVia side + reload → "Connection ended" + "Connect again" → reconnect OK; Disconnect → token revoked, "Disconnected";
+forged `/connect/viavia/callback?code=forged&state=forged` → "did not start in this tab", nothing stored;
+`?viavia_scenario=declined` → "You did not allow…", Back to SkyStop → Profile. Desktop frame (1280 × 900): same
+round trip, top and frame URLs clean afterwards. Not checked: live ViaVia (not deployed), 320 px, screen reader, Safari.

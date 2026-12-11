@@ -11,17 +11,18 @@ export type QueryState<T> =
 const cache = new Map<string, { data: unknown; source: Source }>()
 const pending = (): QueryState<never> => ({ status: viaviaWaker.status === 'waking' ? 'waking' : 'loading' })
 
-/** `key` null: nothing to load (e.g. not enough time for layover guides). */
-export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal) => Promise<Result<T>>): QueryState<T> & { retry: () => void } {
+/** `key` null: nothing to load (e.g. not enough time for layover guides). `keep: false` for answers that change
+ *  (the wallet balance): fetched again on every mount and retry. */
+export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal) => Promise<Result<T>>, { keep = true }: { keep?: boolean } = {}): QueryState<T> & { retry: () => void } {
   const [tick, setTick] = useState(0)
   const [state, setState] = useState<QueryState<T>>(() => {
-    const hit = key ? cache.get(key) : undefined
+    const hit = key && keep ? cache.get(key) : undefined
     return hit ? { status: 'ready', data: hit.data as T, source: hit.source } : pending()
   })
 
   useEffect(() => {
     if (!key) return
-    const hit = cache.get(key)
+    const hit = keep ? cache.get(key) : undefined
     if (hit) { setState({ status: 'ready', data: hit.data as T, source: hit.source }); return }
     let live = true
     const ctrl = new AbortController()
@@ -33,7 +34,7 @@ export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal)
       try {
         if (!(await viaviaWaker.ensureAwake())) throw new ViaViaError('network', 'ViaVia could not be reached.')
         const r = await run(ctrl.signal)
-        cache.set(key, { data: r.data, source: r.source })
+        if (keep) cache.set(key, { data: r.data, source: r.source })
         if (live) setState({ status: 'ready', data: r.data, source: r.source })
       } catch (e) {
         if (!live || ctrl.signal.aborted) return
@@ -60,6 +61,7 @@ export function useWakeStatus(): WakeStatus {
 /** Traveller-facing text for a ViaVia error, chosen by `error.code` (never by the message). */
 export function errorText(e: ViaViaError): string {
   switch (e.code) {
+    case 'unauthorized': return 'Your ViaVia connection has ended. Connect again to use your ViaVia account.'
     case 'rate_limited': return e.retryAfterSec ? `ViaVia is busy. Try again in ${e.retryAfterSec} seconds.` : 'ViaVia is busy. Try again in a moment.'
     case 'not_found': return 'This guide is no longer on ViaVia.'
     case 'listing_unavailable': return 'This guide is no longer sold on ViaVia.'

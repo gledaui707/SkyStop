@@ -18,6 +18,7 @@ import { AccountAccess } from './features/access/AccountAccess'
 import { cx } from './components/ui'
 import { SSLoader } from './features/splash/SSLoader'
 import { viaviaWaker } from './api/viavia'
+import { ViaViaCallback } from './features/viavia/ViaViaAccount'
 
 function Screen() {
   const { route: r } = useApp()
@@ -42,6 +43,7 @@ function Screen() {
     case 'plan': return <PlanDetail id={r.id} />
     case 'flights': return <MyFlights />
     case 'profile': return <Profile />
+    case 'viaviaCallback': return <ViaViaCallback search={r.search} />
   }
 }
 
@@ -112,7 +114,7 @@ function TopBlur() {
   )
 }
 
-const FOCUSED = new Set<string>(['builder', 'trip', 'booking', 'journey', 'results', 'flight', 'compare'])
+const FOCUSED = new Set<string>(['viaviaCallback', 'builder', 'trip', 'booking', 'journey', 'results', 'flight', 'compare'])
 
 function Shell() {
   const { route, switchTab, catalogue, reload } = useApp()

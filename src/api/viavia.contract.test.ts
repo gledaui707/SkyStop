@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
 import Ajv2020 from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
-import { MOCK_GUIDES, createMockTransport, mockListing } from './viavia.mock'
+import { MOCK_GUIDES, createMockTransport, memoryStore, mockAuthorize, mockListing } from './viavia.mock'
 
 const contract = parse(readFileSync(new URL('../../docs/integration/viavia-v1.yaml', import.meta.url), 'utf8'))
 const ajv = new Ajv2020({ strict: false, allErrors: true })
@@ -138,5 +138,58 @@ describe('error codes', () => {
   it('the contract list includes the codes SkyStop handles', () => {
     for (const c of ['invalid_param', 'unauthorized', 'not_found', 'listing_unavailable', 'rate_limited', 'internal_error', 'insufficient_funds', 'already_purchased'])
       expect(ERROR_CODES).toContain(c)
+  })
+})
+
+describe('account linking follows the contract (Milestone 3)', () => {
+  const db = memoryStore()
+  const t = createMockTransport('normal', { delayMs: 0, store: db })
+  const post = (path: string, init: RequestInit) => t(BASE + path, { method: 'POST', ...init })
+  const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk' // RFC 7636 Appendix B
+  const challenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+  const redirect = 'https://skystop.vercel.app/connect/viavia/callback'
+  const codeFor = () => new URL(mockAuthorize(`https://viavia.onrender.com/connect?client_id=skystop&redirect_uri=${encodeURIComponent(redirect)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=s`, { store: db })).searchParams.get('code')!
+  const form = (o: Record<string, string>) => ({ body: new URLSearchParams(o).toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+  const tokenReq = (code: string) => ({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: 'skystop', code_verifier: verifier })
+
+  it('the token request SkyStop sends is a valid TokenRequest', () => {
+    expect(check('TokenRequest', tokenReq('abc'))).toBe('')
+  })
+  it('POST /oauth/token → 200 TokenResponse; documented statuses only', async () => {
+    const r = await post('/oauth/token', form(tokenReq(codeFor())))
+    expect(r.status).toBe(200); expect(r.headers.get('API-Version')).toBe('1')
+    const body = await r.json()
+    expect(check('TokenResponse', body)).toBe('')
+    expect(body.expires_in).toBe(30 * 24 * 3600)
+    expect(documented('/oauth/token', 'post')).toEqual(expect.arrayContaining([200, 400]))
+  })
+  it('POST /oauth/token errors: invalid_grant (reused) and invalid_request (missing field)', async () => {
+    const code = codeFor()
+    await post('/oauth/token', form(tokenReq(code)))
+    const again = await post('/oauth/token', form(tokenReq(code)))
+    expect(again.status).toBe(400)
+    const b1 = await again.json(); expect(check('Error', b1)).toBe(''); expect(b1.error.code).toBe('invalid_grant')
+    const { code_verifier: _v, ...missing } = tokenReq(codeFor())
+    const r = await post('/oauth/token', form(missing))
+    const b2 = await r.json(); expect(r.status).toBe(400); expect(b2.error.code).toBe('invalid_request'); expect(check('Error', b2)).toBe('')
+    expect(ERROR_CODES).toEqual(expect.arrayContaining(['invalid_grant', 'invalid_request', 'unauthorized']))
+  })
+  it('GET /me → 200 Me with the token; 401 Unauthorized without, exactly the contract example', async () => {
+    const tok = (await (await post('/oauth/token', form(tokenReq(codeFor())))).json()).access_token
+    const ok = await t(BASE + '/me', { headers: { Authorization: `Bearer ${tok}` } })
+    expect(ok.status).toBe(200); expect(check('Me', await ok.json())).toBe('')
+    for (const headers of [{}, { Authorization: 'Bearer nope' }] as Record<string, string>[]) {
+      const r = await t(BASE + '/me', { headers })
+      expect(r.status).toBe(401)
+      expect(await r.json()).toEqual(contract.components.responses.Unauthorized.content['application/json'].example)
+    }
+    expect(documented('/me')).toEqual(expect.arrayContaining([200, 401]))
+  })
+  it('POST /oauth/revoke → 204 with no body; the token then gets 401', async () => {
+    const tok = (await (await post('/oauth/token', form(tokenReq(codeFor())))).json()).access_token
+    const r = await post('/oauth/revoke', { headers: { Authorization: `Bearer ${tok}` } })
+    expect(r.status).toBe(204); expect(await r.text()).toBe('')
+    expect(documented('/oauth/revoke', 'post')).toContain(204)
+    expect((await t(BASE + '/me', { headers: { Authorization: `Bearer ${tok}` } })).status).toBe(401)
   })
 })
