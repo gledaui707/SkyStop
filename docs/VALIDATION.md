@@ -801,3 +801,7 @@ and both it and Journey render `CityTime` and `JourneyGuides`.
 In-app browser, localhost:5173, 390 × 844: saved AXR7KD (guest account, normal save path); Home → View layover → "Time in
 Singapore 8h 20m", 4 layover guides, "Guides for Paris", sample-data labels, time budget and Explore activities still
 shown; My flights → saved flight → same, guide sheet opens; Find my journey BQ3LMV still shows 1h 48m and 1 Lisbon guide.
+
+Production (11 Dec 2026, pushed `3b5acb8..5b0bf7b`, bundle `index-CUA9eJz_.js`): saved DH5PRZ on https://skystop.vercel.app
+(guest, normal save path); Home → View layover and My flights → saved flight both show "Time in Dubai 2h 50m", 2 Dubai
+layover guides, "Guides for Tokyo", with the time budget and Explore activities unchanged.
