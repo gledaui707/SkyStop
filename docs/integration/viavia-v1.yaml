@@ -1,0 +1,858 @@
+openapi: 3.1.0
+
+info:
+  title: ViaVia API
+  version: 1.0.0
+  summary: Travel guides, wallet and purchases from ViaVia, for SkyStop.
+  description: |
+    ViaVia supplies travel guides (PDF itineraries written by creators), the
+    ViaVia wallet and purchases to SkyStop. Every traveller-facing screen lives
+    in SkyStop. Product rules are in ViaVia's `SPEC.md`, sections 2.3 and 6.
+
+    **Status:** draft v1, written 9 Dec 2026. To be confirmed by both teams
+    on 12 Dec 2026. After that, only additive changes are allowed in v1.
+
+    ## Shared rules
+    - Every response carries the header `API-Version: 1`.
+    - Errors always use the `Error` schema. Clients match on `error.code`,
+      never on `error.message`.
+    - Durations are whole minutes, money is an EUR decimal string with two
+      decimals (`"12.00"`), times are ISO 8601 UTC, airports are IATA airport
+      codes, cities are IATA city codes (`PAR`, `LON`).
+    - CORS allows only `https://skystop.vercel.app` and `http://localhost:*`.
+    - The PDF URL never appears in a response body. It is only reachable
+      through the redirect of `GET /purchases/{purchase_id}/pdf`.
+    - Inside v1 only additive changes are allowed: new optional fields, new
+      endpoints. Clients must ignore fields they do not know.
+
+    ## Account linking
+    OAuth 2.0 authorization code with PKCE (S256 only). SkyStop opens
+    `https://viavia.onrender.com/connect?client_id=skystop&redirect_uri=...&response_type=code&code_challenge=...&code_challenge_method=S256&state=...`.
+    The user logs in on ViaVia and approves. ViaVia redirects to `redirect_uri`
+    with `code` (valid 5 minutes, single use) and the same `state`. If the user
+    declines, ViaVia redirects with `error=access_denied` and the same `state`.
+    An unknown `client_id` or a `redirect_uri` that does not exactly match the
+    registered one shows an error page on ViaVia and does not redirect.
+
+servers:
+  - url: https://viavia.onrender.com/api/v1
+    description: Production (Render; the first request after idle can take ~50 s)
+  - url: http://localhost:5000/api/v1
+    description: Local development
+
+tags:
+  - name: system
+  - name: guides
+  - name: account
+  - name: purchases
+  - name: oauth
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Check that ViaVia is up (also wakes Render from a cold start)
+      security: []
+      responses:
+        '200':
+          description: ViaVia is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+                version: '1.0.0'
+
+  /listings:
+    get:
+      tags: [guides]
+      operationId: listListings
+      summary: Guides for the city of an airport
+      description: |
+        Returns visible guides whose city matches the city of `airport`,
+        sorted by rating (highest first), then newest. Hidden guides are never
+        returned. An airport ViaVia does not know returns `200` with
+        `city: null` and an empty list, not an error.
+
+        For `kind=layover`, `max_minutes` is required: the time the traveller
+        has in the city, already computed by SkyStop (after transfers and
+        immigration). ViaVia returns layover guides with
+        `duration_minutes <= max_minutes`.
+      security: []
+      parameters:
+        - name: airport
+          in: query
+          required: true
+          description: IATA airport code, upper case.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
+          example: CDG
+        - name: kind
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/GuideKind'
+        - name: max_minutes
+          in: query
+          required: false
+          description: Required when `kind=layover`; not allowed otherwise.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1440
+          example: 300
+      responses:
+        '200':
+          description: Matching guides (possibly none).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingList'
+              examples:
+                destination:
+                  summary: Destination guides for CDG
+                  value:
+                    city:
+                      code: PAR
+                      name: Paris
+                    listings:
+                      - id: 42
+                        title: 48 hours in Paris
+                        place: Paris, France
+                        city_code: PAR
+                        kind: destination
+                        duration_minutes: 2880
+                        min_layover_minutes: null
+                        categories: [Culture, Food]
+                        price_eur: '12.00'
+                        rating_avg: 4.6
+                        review_count: 18
+                        cover_url: https://example.supabase.co/storage/v1/object/public/ViaVia/Listing_Picture/42.jpg
+                        creator:
+                          username: marie
+                        available: true
+                        updated_at: '2026-12-10T09:00:00Z'
+                unknown_airport:
+                  summary: Airport ViaVia does not know
+                  value:
+                    city: null
+                    listings: []
+        '400':
+          $ref: '#/components/responses/InvalidParam'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /listings/{listing_id}:
+    get:
+      tags: [guides]
+      operationId: getListing
+      summary: One guide, with description
+      description: |
+        Works without a token. With a valid token, `purchased` tells whether
+        the connected user owns the guide. An invalid, expired or revoked
+        token gives `401`, so SkyStop learns the link is broken.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ListingId'
+        - name: airport
+          in: query
+          required: false
+          description: If given, `min_layover_minutes` is computed for this airport.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
+      responses:
+        '200':
+          description: The guide.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuideDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/ListingUnavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /me:
+    get:
+      tags: [account]
+      operationId: getMe
+      summary: The connected ViaVia user and wallet balance
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The connected user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+              example:
+                username: bert
+                wallet_balance_eur: '8.50'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/wallet/top-ups:
+    post:
+      tags: [account]
+      operationId: topUpWallet
+      summary: Add money to the wallet (simulated, no real payment)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpRequest'
+            example:
+              amount_eur: '25.00'
+      responses:
+        '201':
+          description: Top-up done.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletBalance'
+              example:
+                wallet_balance_eur: '33.50'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: Amount missing, not a valid decimal, ≤ 0 or above 500.00.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: invalid_amount
+                  message: Amount must be between 0.01 and 500.00 EUR.
+                  details:
+                    min_eur: '0.01'
+                    max_eur: '500.00'
+
+  /purchases:
+    post:
+      tags: [purchases]
+      operationId: createPurchase
+      summary: Buy a guide with the ViaVia wallet
+      description: |
+        Runs the same purchase code as the ViaVia website: debit the buyer,
+        credit the creator 90 %, ViaVia keeps 10 %. The transaction is
+        recorded with `channel = skystop`.
+
+        **Idempotency:** send a fresh `Idempotency-Key` per purchase attempt
+        and reuse it on retries. A request with a key ViaVia has already
+        processed for this user returns the original purchase with `200`
+        (and `Idempotent-Replayed: true`) without charging again. The same key
+        with a different `listing_id`, or from another user, gives `422`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Client-generated, e.g. a UUID. 8 to 64 characters.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{8,64}$'
+          example: 3f0c1c7e-6d5b-4a8e-9f61-1b2a7c4d9e10
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequest'
+            example:
+              listing_id: 42
+      responses:
+        '201':
+          description: Purchase done.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseResult'
+        '200':
+          description: Replay of an earlier purchase with the same key. Nothing was charged.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseResult'
+        '400':
+          description: '`Idempotency-Key` header missing or malformed (`missing_idempotency_key`), or body invalid (`invalid_param`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: missing_idempotency_key
+                  message: Send an Idempotency-Key header of 8 to 64 characters.
+                  details: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Wallet balance too low.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: insufficient_funds
+                  message: Your wallet balance is too low for this guide.
+                  details:
+                    price_eur: '12.00'
+                    wallet_balance_eur: '8.50'
+                    shortfall_eur: '3.50'
+        '403':
+          description: The user is the creator of this guide.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: own_listing
+                  message: You cannot buy your own guide.
+                  details: {}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The user already owns this guide (bought earlier, with another key or on the website).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: already_purchased
+                  message: You already own this guide.
+                  details:
+                    purchase_id: 977
+        '410':
+          $ref: '#/components/responses/ListingUnavailable'
+        '422':
+          description: The `Idempotency-Key` was already used for a different request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: idempotency_key_mismatch
+                  message: This Idempotency-Key was already used for a different purchase.
+                  details: {}
+
+  /me/purchases:
+    get:
+      tags: [purchases]
+      operationId: listMyPurchases
+      summary: Guides the connected user owns
+      description: |
+        All purchases of the user, on any channel, newest first. Guides hidden
+        after purchase are still listed (the buyer keeps access), with
+        `guide.available = false`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The user's purchases (possibly none).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /purchases/{purchase_id}/pdf:
+    get:
+      tags: [purchases]
+      operationId: getPurchasePdf
+      summary: Open the PDF of an owned guide
+      description: Redirects to the PDF. Open it in the browser, do not fetch it with JavaScript.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: purchase_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '302':
+          description: Redirect to the PDF.
+          headers:
+            Location:
+              description: URL of the PDF.
+              schema:
+                type: string
+                format: uri
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The purchase belongs to another user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: not_owner
+                  message: This purchase belongs to another user.
+                  details: {}
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /oauth/token:
+    post:
+      tags: [oauth]
+      operationId: exchangeToken
+      summary: Exchange an authorization code for an access token (PKCE)
+      description: |
+        Form-encoded as in OAuth 2.0 (RFC 6749 §4.1.3, RFC 7636). Errors use
+        ViaVia's shared `Error` schema instead of the plain OAuth error body.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Access token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: vv_at_6Qm1n0yJ3c8pXr2LwZ7sTq4uVb9eKdHf
+                token_type: Bearer
+                expires_in: 2592000
+                scope: guides purchases wallet
+                username: bert
+        '400':
+          description: |
+            `invalid_request`: a field is missing, or `grant_type` is not
+            `authorization_code`.
+            `invalid_grant`: the code is unknown, expired, already used, was
+            issued to another client or `redirect_uri`, or the `code_verifier`
+            does not match the challenge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: invalid_grant
+                  message: The authorization code is invalid or expired.
+                  details: {}
+
+  /oauth/revoke:
+    post:
+      tags: [oauth]
+      operationId: revokeToken
+      summary: Disconnect SkyStop (revoke the token used for this call)
+      description: Always `204`, also when the token was already invalid (RFC 7009).
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Token revoked.
+
+  /openapi.json:
+    get:
+      tags: [system]
+      operationId: getOpenApi
+      summary: This contract, as JSON
+      security: []
+      responses:
+        '200':
+          description: The OpenAPI document.
+          content:
+            application/json:
+              schema:
+                type: object
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Access token from `/oauth/token`. Valid 30 days unless revoked.
+    viaviaOAuth:
+      type: oauth2
+      description: How SkyStop obtains the bearer token. PKCE (S256) is required.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://viavia.onrender.com/connect
+          tokenUrl: https://viavia.onrender.com/api/v1/oauth/token
+          scopes:
+            guides: See which guides the user owns.
+            purchases: Buy guides with the user's wallet.
+            wallet: See and top up the wallet balance.
+
+  parameters:
+    ListingId:
+      name: listing_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  headers:
+    IdempotentReplayed:
+      description: '`true` when the response is a replay of an earlier request with the same key.'
+      schema:
+        type: string
+        enum: ['true', 'false']
+
+  responses:
+    InvalidParam:
+      description: A query parameter or body field is missing or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: invalid_param
+              message: max_minutes is required when kind is layover.
+              details:
+                param: max_minutes
+    Unauthorized:
+      description: Token missing, malformed, unknown, expired or revoked.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: unauthorized
+              message: Connect your ViaVia account again.
+              details: {}
+    NotFound:
+      description: No such resource.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: not_found
+              message: Guide not found.
+              details: {}
+    ListingUnavailable:
+      description: The guide exists but is no longer sold (hidden by a moderator).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: listing_unavailable
+              message: This guide is no longer sold on ViaVia.
+              details:
+                listing_id: 42
+    RateLimited:
+      description: Too many requests from this IP.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: rate_limited
+              message: Too many requests, try again later.
+              details: {}
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              pattern: '^[a-z][a-z0-9_]*$'
+              description: |
+                One of: invalid_param, unauthorized, not_found,
+                listing_unavailable, invalid_amount, missing_idempotency_key,
+                idempotency_key_mismatch, insufficient_funds, own_listing,
+                already_purchased, not_owner, invalid_request, invalid_grant,
+                rate_limited, internal_error.
+            message:
+              type: string
+              description: Human-readable, English. Do not match on it.
+            details:
+              type: object
+              additionalProperties: true
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+
+    Money:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      description: EUR amount with exactly two decimals.
+      examples: ['12.00']
+
+    GuideKind:
+      type: string
+      enum: [destination, layover]
+
+    City:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        name:
+          type: string
+
+    GuideSummary:
+      type: object
+      required:
+        - id
+        - title
+        - place
+        - city_code
+        - kind
+        - duration_minutes
+        - min_layover_minutes
+        - categories
+        - price_eur
+        - rating_avg
+        - review_count
+        - cover_url
+        - creator
+        - available
+        - updated_at
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        place:
+          type: [string, 'null']
+          description: Free-text place as written by the creator.
+        city_code:
+          type: [string, 'null']
+          pattern: '^[A-Z]{3}$'
+          description: Always set in `/listings`; can be null in `/me/purchases` for guides bought on the website.
+        kind:
+          $ref: '#/components/schemas/GuideKind'
+        duration_minutes:
+          type: [integer, 'null']
+          minimum: 1
+        min_layover_minutes:
+          type: [integer, 'null']
+          description: |
+            Layover guides only, and only when an airport is known for the
+            request and ViaVia has SkyStop's access times for it:
+            duration + to-city max + from-city max + 2 × immigration allowance.
+            Information only; SkyStop decides what fits.
+        categories:
+          type: array
+          items:
+            type: string
+          description: ViaVia category names (1 to 3).
+        price_eur:
+          $ref: '#/components/schemas/Money'
+        rating_avg:
+          type: [number, 'null']
+          minimum: 1
+          maximum: 5
+          description: Null when there are no reviews.
+        review_count:
+          type: integer
+          minimum: 0
+        cover_url:
+          type: string
+          format: uri
+          description: Absolute URL of the cover image.
+        creator:
+          type: object
+          required: [username]
+          properties:
+            username:
+              type: string
+        purchased:
+          type: boolean
+          description: Only present when the request carried a valid token.
+        available:
+          type: boolean
+          description: False when the guide is no longer sold (hidden). Owners keep access.
+        updated_at:
+          type: string
+          format: date-time
+
+    GuideDetail:
+      allOf:
+        - $ref: '#/components/schemas/GuideSummary'
+        - type: object
+          required: [description]
+          properties:
+            description:
+              type: string
+
+    ListingList:
+      type: object
+      required: [city, listings]
+      properties:
+        city:
+          oneOf:
+            - $ref: '#/components/schemas/City'
+            - type: 'null'
+        listings:
+          type: array
+          items:
+            $ref: '#/components/schemas/GuideSummary'
+
+    Me:
+      type: object
+      required: [username, wallet_balance_eur]
+      properties:
+        username:
+          type: string
+        wallet_balance_eur:
+          $ref: '#/components/schemas/Money'
+
+    WalletBalance:
+      type: object
+      required: [wallet_balance_eur]
+      properties:
+        wallet_balance_eur:
+          $ref: '#/components/schemas/Money'
+
+    TopUpRequest:
+      type: object
+      required: [amount_eur]
+      properties:
+        amount_eur:
+          $ref: '#/components/schemas/Money'
+
+    PurchaseRequest:
+      type: object
+      required: [listing_id]
+      properties:
+        listing_id:
+          type: integer
+          minimum: 1
+
+    Purchase:
+      type: object
+      required: [id, listing_id, price_eur, channel, purchased_at, guide]
+      properties:
+        id:
+          type: integer
+          description: Use with `/purchases/{purchase_id}/pdf`.
+        listing_id:
+          type: integer
+        price_eur:
+          $ref: '#/components/schemas/Money'
+        channel:
+          type: string
+          enum: [web, skystop]
+        purchased_at:
+          type: string
+          format: date-time
+        guide:
+          $ref: '#/components/schemas/GuideSummary'
+
+    PurchaseResult:
+      type: object
+      required: [purchase, wallet_balance_eur]
+      properties:
+        purchase:
+          $ref: '#/components/schemas/Purchase'
+        wallet_balance_eur:
+          $ref: '#/components/schemas/Money'
+          description: Balance after the purchase.
+
+    PurchaseList:
+      type: object
+      required: [purchases]
+      properties:
+        purchases:
+          type: array
+          items:
+            $ref: '#/components/schemas/Purchase'
+
+    TokenRequest:
+      type: object
+      required: [grant_type, code, redirect_uri, client_id, code_verifier]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code]
+        code:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        client_id:
+          type: string
+          examples: [skystop]
+        code_verifier:
+          type: string
+          minLength: 43
+          maxLength: 128
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope, username]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Seconds until expiry (30 days).
+        scope:
+          type: string
+        username:
+          type: string
+          description: ViaVia username, for SkyStop's "Connected as @user".

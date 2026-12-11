@@ -1,0 +1,271 @@
+openapi: 3.1.0
+
+info:
+  title: SkyStop API
+  version: 1.0.0
+  summary: Airport-to-city access times from SkyStop, for ViaVia.
+  description: |
+    SkyStop supplies, per supported connecting airport, how long it takes to get
+    from the airport to the city and back, and how much time to allow for
+    immigration. ViaVia uses it to show creators the minimum layover their
+    layover guide needs (ViaVia `SPEC.md` I-02, section 6.5–6.6).
+
+    **Status:** draft v1, written 11 Dec 2026 by SkyStop. To be confirmed by
+    both teams on 12 Dec 2026. After that, only additive changes are allowed in v1.
+
+    ## Shared rules (same as `viavia-v1.yaml`)
+    - Every response carries the header `API-Version: 1`.
+    - Errors always use the `Error` schema. Clients match on `error.code`,
+      never on `error.message`.
+    - Durations are whole minutes. Airports are IATA airport codes, cities are
+      IATA city codes. Times are ISO 8601 UTC.
+    - Server to server only: no CORS headers are sent.
+    - Inside v1 only additive changes are allowed. Clients must ignore fields
+      they do not know.
+
+    ## Where the numbers come from
+    Each value is either `official` (published by the airport, rail operator or
+    border authority, with `sources`) or `planning_estimate` (SkyStop's own
+    labelled estimate, used because no official figure exists, e.g. immigration
+    queues). `verification` says which, and SkyStop shows the same label to its
+    travellers. The numbers are for planning, not a guarantee.
+
+    ## How SkyStop uses the same numbers
+    SkyStop computes the time a traveller has in the city and sends it to ViaVia
+    as `max_minutes`:
+
+    `max_minutes = usable layover − to_city_minutes.max − from_city_minutes.max − 2 × immigration_allowance_minutes`
+
+    where `usable layover = layover − connection buffer` (the buffer is part of
+    the booking in SkyStop, 90–120 min). If the result is below 60, SkyStop does
+    not ask ViaVia for layover guides.
+
+servers:
+  - url: https://skystop.vercel.app/api/v1
+    description: Production (Vercel)
+  - url: http://localhost:3000/api/v1
+    description: Local development (`vercel dev`)
+
+tags:
+  - name: system
+  - name: airports
+
+security:
+  - apiKey: []
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Check that SkyStop's API is up
+      security: []
+      responses:
+        '200':
+          description: Up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+                version: '1.0.0'
+
+  /airports/{iata}/city-access:
+    get:
+      tags: [airports]
+      operationId: getCityAccess
+      summary: Travel and immigration times between an airport and its city
+      description: |
+        Supported airports in v1: SIN, LIS, LHR, DXB (SkyStop's connecting
+        airports). Any other valid code gives `404 airport_not_supported`.
+      parameters:
+        - name: iata
+          in: path
+          required: true
+          description: IATA airport code, upper case.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
+          example: SIN
+      responses:
+        '200':
+          description: Access times for the airport. The example values are illustrative; the real values and sources are in `src/data/cityAccess.ts`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CityAccess'
+              example:
+                airport:
+                  iata: SIN
+                  name: Singapore Changi
+                  timezone: Asia/Singapore
+                city:
+                  code: SIN
+                  name: Singapore
+                mode: MRT (East West Line)
+                to_city_minutes:
+                  min: 30
+                  max: 45
+                from_city_minutes:
+                  min: 30
+                  max: 45
+                immigration_allowance_minutes: 45
+                verification:
+                  to_city_minutes: official
+                  from_city_minutes: official
+                  immigration_allowance_minutes: planning_estimate
+                sources:
+                  - https://www.changiairport.com/en/at-changi/transport-and-directions.html
+                updated_at: '2026-12-11T00:00:00Z'
+        '400':
+          description: '`iata` is not three upper-case letters.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: invalid_param
+                  message: iata must be three upper-case letters.
+                  details:
+                    param: iata
+        '401':
+          description: '`X-Api-Key` missing or wrong.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: invalid_api_key
+                  message: Send a valid X-Api-Key header.
+                  details: {}
+        '404':
+          description: SkyStop has no access data for this airport.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: airport_not_supported
+                  message: SkyStop has no city-access data for CDG.
+                  details:
+                    iata: CDG
+                    supported: [SIN, LIS, LHR, DXB]
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Shared secret given to ViaVia out of band. Stored in Vercel as `CITY_ACCESS_API_KEY` and in Render as `SKYSTOP_API_KEY`.
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              pattern: '^[a-z][a-z0-9_]*$'
+              description: One of invalid_param, invalid_api_key, airport_not_supported, internal_error.
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+
+    MinMax:
+      type: object
+      required: [min, max]
+      properties:
+        min:
+          type: integer
+          minimum: 0
+        max:
+          type: integer
+          minimum: 0
+
+    Verification:
+      type: string
+      enum: [official, planning_estimate]
+
+    CityAccess:
+      type: object
+      required:
+        - airport
+        - city
+        - to_city_minutes
+        - from_city_minutes
+        - immigration_allowance_minutes
+        - verification
+        - sources
+        - updated_at
+      properties:
+        airport:
+          type: object
+          required: [iata, name, timezone]
+          properties:
+            iata:
+              type: string
+            name:
+              type: string
+            timezone:
+              type: string
+              description: IANA time zone.
+        city:
+          type: object
+          required: [code, name]
+          properties:
+            code:
+              type: string
+              pattern: '^[A-Z]{3}$'
+            name:
+              type: string
+        mode:
+          type: string
+          description: How the times were measured (e.g. the train line). Information only.
+        to_city_minutes:
+          $ref: '#/components/schemas/MinMax'
+        from_city_minutes:
+          $ref: '#/components/schemas/MinMax'
+          description: City back to the airport terminal, before departure checks.
+        immigration_allowance_minutes:
+          type: integer
+          minimum: 0
+          description: Time to allow for one immigration passage. Applied twice (arrival and departure).
+        verification:
+          type: object
+          required: [to_city_minutes, from_city_minutes, immigration_allowance_minutes]
+          properties:
+            to_city_minutes:
+              $ref: '#/components/schemas/Verification'
+            from_city_minutes:
+              $ref: '#/components/schemas/Verification'
+            immigration_allowance_minutes:
+              $ref: '#/components/schemas/Verification'
+        sources:
+          type: array
+          items:
+            type: string
+            format: uri
+        updated_at:
+          type: string
+          format: date-time
