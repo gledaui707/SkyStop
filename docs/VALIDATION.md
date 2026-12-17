@@ -805,3 +805,29 @@ shown; My flights → saved flight → same, guide sheet opens; Find my journey 
 Production (11 Dec 2026, pushed `3b5acb8..5b0bf7b`, bundle `index-CUA9eJz_.js`): saved DH5PRZ on https://skystop.vercel.app
 (guest, normal save path); Home → View layover and My flights → saved flight both show "Time in Dubai 2h 50m", 2 Dubai
 layover guides, "Guides for Tokyo", with the time budget and Explore activities unchanged.
+
+### Live ViaVia account linking (17 Dec 2026)
+
+ViaVia's status report (14 Dec) lists `/health`, `/connect`, `/oauth/token`, `/oauth/revoke` and CORS as live. Checked
+from here with curl: health 200 (52 s from a cold start); preflight from `http://localhost:5173` 204 with
+`Authorization, Content-Type, Idempotency-Key` allowed and `API-Version, Retry-After` exposed; `/oauth/token` with an
+unknown code 400 `invalid_grant`; `/connect` with an unregistered redirect 400 and no redirect; with the localhost
+redirect 302 to ViaVia's login; `/me` 404 (not live, as reported).
+
+Change: `LIVE_BY_DEFAULT = getHealth, exchangeToken, revokeToken` in `src/api/viavia.ts` (env `VITE_VIAVIA_LIVE` or
+`?viavia_live=` replace it). Listings, wallet and purchases stay sample. A 401 ends the link only when it comes from the
+system that issued the token; the wallet is not asked from sample data for a real account; sample queries no longer
+wait for ViaVia to wake, and the waking notice shows only for live guides.
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npx vitest run` | **351 passed**, 1 skipped (+4: default live list, `?viavia_live=`, sample 401 vs live 401, live Connect goes to ViaVia `/connect`) |
+| `npm run build` | built OK |
+
+End to end, in-app browser, localhost:5173, 390 × 844, real ViaVia: Profile → Connect ViaVia → ViaVia login page →
+the owner signed in and pressed Allow (SkyStop never handled the password) → back on SkyStop, URL `/`, verifier
+removed, "Connected as @gleda", token valid 30 days, wallet line says it appears once ViaVia's wallet is live.
+Requests: `POST /api/v1/oauth/token` 200 (328 ms), `GET /api/v1/health` 200. Disconnect → `POST /api/v1/oauth/revoke`
+204 (223 ms), token forgotten. Not checked yet: production URL (not pushed), declined consent on real ViaVia, and a 401
+after revoke (needs `/me` or `/listings/{id}` live).

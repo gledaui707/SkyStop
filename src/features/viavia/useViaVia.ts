@@ -1,7 +1,7 @@
 // React glue for the ViaVia client: one query hook that waits for ViaVia to be awake, reports loading / waking /
 // ready / error, cancels when the screen goes away, and keeps successful answers for the rest of the session.
 import { useEffect, useState } from 'react'
-import { ViaViaError, viaviaWaker, type Result, type Source, type WakeStatus } from '../../api/viavia'
+import { ViaViaError, viavia, viaviaWaker, type Operation, type Result, type Source, type WakeStatus } from '../../api/viavia'
 
 export type QueryState<T> =
   | { status: 'loading' | 'waking'; data?: undefined; source?: undefined; error?: undefined }
@@ -13,7 +13,7 @@ const pending = (): QueryState<never> => ({ status: viaviaWaker.status === 'waki
 
 /** `key` null: nothing to load (e.g. not enough time for layover guides). `keep: false` for answers that change
  *  (the wallet balance): fetched again on every mount and retry. */
-export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal) => Promise<Result<T>>, { keep = true }: { keep?: boolean } = {}): QueryState<T> & { retry: () => void } {
+export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal) => Promise<Result<T>>, { keep = true, op }: { keep?: boolean; op?: Operation } = {}): QueryState<T> & { retry: () => void } {
   const [tick, setTick] = useState(0)
   const [state, setState] = useState<QueryState<T>>(() => {
     const hit = key && keep ? cache.get(key) : undefined
@@ -32,7 +32,8 @@ export function useViaViaQuery<T>(key: string | null, run: (signal: AbortSignal)
     })
     ;(async () => {
       try {
-        if (!(await viaviaWaker.ensureAwake())) throw new ViaViaError('network', 'ViaVia could not be reached.')
+        // Sample data does not need real ViaVia awake; a live operation waits for it (Render cold start).
+        if ((!op || viavia.sourceOf(op) === 'live') && !(await viaviaWaker.ensureAwake())) throw new ViaViaError('network', 'ViaVia could not be reached.')
         const r = await run(ctrl.signal)
         if (keep) cache.set(key, { data: r.data, source: r.source })
         if (live) setState({ status: 'ready', data: r.data, source: r.source })

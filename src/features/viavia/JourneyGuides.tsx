@@ -93,9 +93,9 @@ export function JourneyGuides({ j, rec }: { j: GuideTrip; rec: CityAccessRecord 
   const destCity = j.destination ? cityName(j.destination) : ''
 
   const layover = useViaViaQuery<ListingList>(fit?.eligible ? `layover:${j.connection}:${fit.minutes}` : null,
-    (signal) => viavia.listListings({ airport: j.connection, kind: 'layover', maxMinutes: fit!.minutes }, { signal }))
+    (signal) => viavia.listListings({ airport: j.connection, kind: 'layover', maxMinutes: fit!.minutes }, { signal }), { op: 'listListings' })
   const destination = useViaViaQuery<ListingList>(j.destination ? `destination:${j.destination}` : null,
-    (signal) => viavia.listListings({ airport: j.destination!, kind: 'destination' }, { signal }))
+    (signal) => viavia.listListings({ airport: j.destination!, kind: 'destination' }, { signal }), { op: 'listListings' })
   const sample = viaviaUsesSampleData('listListings')
   const interests = interestsStore.get()
 
@@ -108,7 +108,7 @@ export function JourneyGuides({ j, rec }: { j: GuideTrip; rec: CityAccessRecord 
       {sample && (
         <Notice>ViaVia is not connected yet. The guides below are <b className="text-ink">sample data</b> for testing SkyStop, not real ViaVia guides.</Notice>
       )}
-      {wake === 'waking' && (
+      {wake === 'waking' && !sample && (
         <div role="status" className="panel flex items-center gap-3 rounded-card p-3.5">
           <span aria-hidden="true" className="btn-coral grid size-10 shrink-0 place-items-center rounded-full motion-safe:animate-pulse"><RefreshCw size={18} /></span>
           <p className="min-w-0 text-sub"><b>ViaVia is waking up…</b><span className="block text-muted-text">Its server sleeps when nobody uses it. This can take up to a minute.</span></p>
@@ -207,7 +207,7 @@ function GuideCover({ g, className, iconSize }: { g: Pick<GuideSummary, 'cover_u
 function GuideSheet({ open, onClose, usableMin }: { open: { guide: GuideSummary; airport?: string } | null; onClose: () => void; usableMin: number }) {
   const g = open?.guide
   const detail = useViaViaQuery<GuideDetail>(open ? `listing:${open.guide.id}:${open.airport ?? ''}` : null,
-    (signal) => viavia.getListing(open!.guide.id, { airport: open!.airport }, { signal }))
+    (signal) => viavia.getListing(open!.guide.id, { airport: open!.airport }, { signal }), { op: 'getListing' })
   const d = detail.status === 'ready' ? detail.data : null
   const gone = detail.status === 'error' && (detail.error.code === 'listing_unavailable' || detail.error.code === 'not_found')
   const sample = viaviaUsesSampleData('getListing')

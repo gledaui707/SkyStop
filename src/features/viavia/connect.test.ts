@@ -5,6 +5,8 @@ import { createViaViaClient, resolveConfig } from '../../api/viavia'
 import { createMockTransport, memoryStore, mockAuthorize, MOCK_TOKEN_TTL_S, type MockScenario, type MockStore } from '../../api/viavia.mock'
 import { CALLBACK_PATH, authorizeUrl, challengeFor, createConnect, isCallbackPath, makeVerifier, redirectUriFor } from './connect'
 
+/** These tests run the whole flow against the sample account (every operation mock). */
+const SAMPLE = resolveConfig({ VITE_VIAVIA_MOCK: '1' })
 const storage = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, removeItem: (k: string) => { m.delete(k) }, m } }
 
 function setup({ origin = 'http://localhost:5173', scenario = 'normal' as MockScenario } = {}) {
@@ -13,7 +15,7 @@ function setup({ origin = 'http://localhost:5173', scenario = 'normal' as MockSc
   const db: MockStore = memoryStore()
   const calls: string[] = []
   const transport = createMockTransport(scenario, { delayMs: 0, store: db, now: clock.now })
-  const client = createViaViaClient({ config: resolveConfig({}), mockFetch: (u, i) => { calls.push(`${i.method ?? 'GET'} ${new URL(u).pathname.replace(/^\/api\/v1/, "")}`); return transport(u, i) } })
+  const client = createViaViaClient({ config: SAMPLE, mockFetch: (u, i) => { calls.push(`${i.method ?? 'GET'} ${new URL(u).pathname.replace(/^\/api\/v1/, "")}`); return transport(u, i) } })
   const session = storage(), local = storage()
   let navigatedTo = ''
   const connect = createConnect<{ name: string }>({
@@ -145,7 +147,7 @@ describe('disconnect and 401', () => {
     await expect(s.client.getMe(t)).rejects.toMatchObject({ code: 'unauthorized', status: 401 })
   })
   it('disconnect forgets the token even when ViaVia cannot be reached', async () => {
-    const down = createConnect({ client: createViaViaClient({ config: resolveConfig({}), mockFetch: createMockTransport('down', { delayMs: 0 }) }), session: storage(), local: s.local, origin: () => 'x', navigate: () => {} })
+    const down = createConnect({ client: createViaViaClient({ config: SAMPLE, mockFetch: createMockTransport('down', { delayMs: 0 }) }), session: storage(), local: s.local, origin: () => 'x', navigate: () => {} })
     expect(down.get().status).toBe('connected')
     expect(await down.disconnect()).toBe(false)
     expect(down.get()).toEqual({ status: 'none' })
@@ -167,7 +169,7 @@ describe('disconnect and 401', () => {
     expect(s.connect.get().status).toBe('ended')
   })
   it('a 401 on a request without a token does not end the link', async () => {
-    const other = createViaViaClient({ config: resolveConfig({}), mockFetch: async () => new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'x', details: {} } }), { status: 401, headers: { 'Content-Type': 'application/json' } }) })
+    const other = createViaViaClient({ config: SAMPLE, mockFetch: async () => new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'x', details: {} } }), { status: 401, headers: { 'Content-Type': 'application/json' } }) })
     other.setUnauthorizedHandler(s.connect.markEnded)
     await expect(other.listListings({ airport: 'SIN', kind: 'destination' })).rejects.toMatchObject({ status: 401 })
     expect(s.connect.get().status).toBe('connected')
@@ -180,5 +182,32 @@ describe('disconnect and 401', () => {
   it('a corrupt stored connection reads as not connected', () => {
     s.local.setItem('skystop.viavia.connection.v1', '{nope')
     expect(s.connect.get()).toEqual({ status: 'none' })
+  })
+})
+
+describe('live and sample side by side (ViaVia OAuth live, wallet not yet)', () => {
+  it('by default the token exchange and revoke go to real ViaVia, listings and wallet stay sample', () => {
+    const c = resolveConfig({})
+    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'revokeToken'])
+  })
+  it('a 401 from a sample endpoint does not end a link made with real ViaVia', async () => {
+    const local = storage()
+    local.setItem('skystop.viavia.connection.v1', JSON.stringify({ status: 'connected', token: 'real', username: 'bert', expiresAt: Date.now() + 1e9, connectedAt: Date.now() }))
+    const unauthorized = async () => new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'x', details: {} } }), { status: 401, headers: { 'Content-Type': 'application/json' } })
+    const client = createViaViaClient({ config: resolveConfig({ VITE_VIAVIA_LIVE: 'exchangeToken,revokeToken' }), mockFetch: unauthorized, liveFetch: unauthorized })
+    const c = createConnect({ client, session: storage(), local, origin: () => 'x', navigate: () => {} })
+    client.setUnauthorizedHandler(c.markEnded)
+    await expect(client.getMe('real')).rejects.toMatchObject({ status: 401 }) // getMe is sample
+    expect(c.get().status).toBe('connected')
+    await expect(client.revokeToken('real')).rejects.toMatchObject({ status: 401 }) // revoke is live
+    expect(c.get().status).toBe('ended')
+  })
+  it('in live mode, Connect goes to ViaVia /connect (no sample consent step)', async () => {
+    let to = ''
+    const c = createConnect({ client: createViaViaClient({ config: resolveConfig({}) }), session: storage(), local: storage(), origin: () => 'https://skystop.vercel.app', navigate: (u) => { to = u }, authorizeMock: () => { throw new Error('sample consent used') } })
+    await c.start()
+    const u = new URL(to)
+    expect(u.origin + u.pathname).toBe('https://viavia.onrender.com/connect')
+    expect(u.searchParams.get('redirect_uri')).toBe('https://skystop.vercel.app/connect/viavia/callback')
   })
 })

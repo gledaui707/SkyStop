@@ -5,10 +5,11 @@
 // Live or mock, per endpoint: every operation goes to real ViaVia only when it is switched on, so endpoints can go live
 // one by one as ViaVia deploys them (with CORS on). Everything else is served by the labelled sample data in
 // viavia.mock.ts, through the same request/response path.
-//   VITE_VIAVIA_LIVE=getHealth,listListings,getListing   operations served by real ViaVia ("*" = all)
+//   (default)                                            LIVE_BY_DEFAULT: the operations ViaVia has deployed and SkyStop has tested
+//   VITE_VIAVIA_LIVE=getHealth,listListings,getListing   replaces the default list ("*" = all)
 //   VITE_VIAVIA_MOCK=1                                   force every operation to the sample data
 //   VITE_VIAVIA_BASE_URL=…                               default https://viavia.onrender.com/api/v1
-//   ?viavia=mock | ?viavia=live                          override for this page load
+//   ?viavia_live=getHealth,exchangeToken                 replaces the list for this browser tab (testing)
 //   VITE_VIAVIA_CONNECT_URL=…                            default <base origin>/connect (the OAuth consent page)
 //   ?viavia=mock | ?viavia=live                          override for this browser tab (kept across the OAuth redirect)
 //   ?viavia_scenario=cold|down|empty|error|slow|declined mock only: exercise the waking / error / empty / declined states
@@ -76,6 +77,9 @@ export type Transport = (url: string, init: RequestInit) => Promise<Response>
 
 // ---- Configuration ------------------------------------------------------------------------------------------------
 export const VIAVIA_DEFAULT_BASE = 'https://viavia.onrender.com/api/v1'
+/** Live on viavia.onrender.com and checked from SkyStop (ViaVia status report 14 Dec 2026; docs/VALIDATION.md).
+ *  Add an operation here when ViaVia reports it live and it has been tested end to end. */
+export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken']
 export interface ViaViaConfig { baseUrl: string; connectUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }
 /** OAuth client id registered at ViaVia (SPEC 3.8 `ApiClient`). */
 export const VIAVIA_CLIENT_ID = 'skystop'
@@ -84,7 +88,8 @@ export const VIAVIA_CLIENT_ID = 'skystop'
 export function resolveConfig(env: Record<string, string | undefined>, search = ''): ViaViaConfig {
   const q = new URLSearchParams(search)
   const baseUrl = (env.VITE_VIAVIA_BASE_URL || VIAVIA_DEFAULT_BASE).replace(/\/+$/, '')
-  const list = (env.VITE_VIAVIA_LIVE ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  const split = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean)
+  const list = q.get('viavia_live') !== null ? split(q.get('viavia_live')!) : env.VITE_VIAVIA_LIVE ? split(env.VITE_VIAVIA_LIVE) : [...LIVE_BY_DEFAULT]
   let live = new Set<Operation>(list.includes('*') ? OPERATIONS : OPERATIONS.filter((o) => list.includes(o)))
   if (env.VITE_VIAVIA_MOCK === '1' || env.VITE_VIAVIA_MOCK === 'true') live = new Set()
   if (q.get('viavia') === 'mock') live = new Set()
@@ -152,7 +157,8 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
     if (text) { try { parsed = JSON.parse(text) } catch { /* not JSON */ } }
     if (!res.ok) {
       const ra = Number(res.headers.get('Retry-After'))
-      if (res.status === 401 && r.token) onUnauthorized?.()
+      // Only a 401 from the system that issued the token ends the link (a sample endpoint never knows a real token).
+      if (res.status === 401 && r.token && source === sourceOf('exchangeToken')) onUnauthorized?.()
       if (isErrorBody(parsed)) throw new ViaViaError(parsed.error.code, parsed.error.message, res.status, parsed.error.details ?? {}, Number.isFinite(ra) && ra > 0 ? ra : undefined)
       throw new ViaViaError('http_error', `ViaVia answered ${res.status}.`, res.status)
     }
@@ -251,7 +257,7 @@ function overrideSearch(): string {
   const KEY = 'skystop.viavia.overrides.v1'
   const q = new URLSearchParams(location.search)
   const keep = new URLSearchParams()
-  for (const k of ['viavia', 'viavia_scenario']) { const v = q.get(k); if (v) keep.set(k, v) }
+  for (const k of ['viavia', 'viavia_live', 'viavia_scenario']) { const v = q.get(k); if (v) keep.set(k, v) }
   try {
     if ([...keep.keys()].length) sessionStorage.setItem(KEY, keep.toString())
     else return sessionStorage.getItem(KEY) ?? ''

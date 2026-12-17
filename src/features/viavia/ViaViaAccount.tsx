@@ -32,7 +32,9 @@ export function ViaViaAccount() {
   const [left, setLeft] = useState<'confirmed' | 'local' | null>(null)
   const token = c.status === 'connected' ? c.token : null
   // The balance changes (top-ups, purchases): always fetched fresh. A 401 here ends the link (handled in the client).
-  const me = useViaViaQuery(token ? `me:${token.slice(-12)}` : null, (signal) => viavia.getMe(token!, { signal }), { keep: false })
+  // The wallet is asked only from the system that issued the token: a real account never gets a sample balance.
+  const walletLive = viavia.sourceOf('getMe') === viavia.sourceOf('exchangeToken')
+  const me = useViaViaQuery(token && walletLive ? `me:${token.slice(-12)}` : null, (signal) => viavia.getMe(token!, { signal }), { keep: false, op: 'getMe' })
   useEffect(() => { if (c.status !== 'none') setLeft(null) }, [c.status])
 
   const disconnect = async () => {
@@ -62,7 +64,8 @@ export function ViaViaAccount() {
           </div>
         </div>
 
-        {c.status === 'connected' && (
+        {c.status === 'connected' && !walletLive && <p className="text-cap text-muted-text">Your wallet balance shows here once ViaVia's wallet is live.</p>}
+        {c.status === 'connected' && walletLive && (
           <div className="flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4">
             <Wallet size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
             <span className="flex-1 text-sub text-muted-text">Wallet balance</span>
@@ -83,7 +86,7 @@ export function ViaViaAccount() {
         {c.status === 'connected'
           ? <Button variant="secondary" icon={Unlink} onClick={() => void disconnect()} disabled={busy}>{busy ? 'Disconnecting…' : 'Disconnect ViaVia'}</Button>
           : <Button icon={Link2} onClick={connect} disabled={busy}>{busy ? 'Opening ViaVia…' : c.status === 'ended' ? 'Connect again' : 'Connect ViaVia'}</Button>}
-        {c.status === 'connected' && <p className="text-cap text-muted-text">Connected in this browser only.{viaviaUsesSampleData('getMe') ? ' The wallet balance is sample data.' : ''}</p>}
+        {c.status === 'connected' && <p className="text-cap text-muted-text">Connected in this browser only.{walletLive && viaviaUsesSampleData('getMe') ? ' The wallet balance is sample data.' : ''}</p>}
       </Surface>
     </section>
   )
