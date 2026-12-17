@@ -1,7 +1,7 @@
 // Account linking (plan piece F) end to end against the sample account, which follows ViaVia SPEC I-07/I-08:
 // code valid 5 minutes and single use, PKCE S256, exact redirect URI, token valid 30 days, revoke → 401.
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createViaViaClient, resolveConfig } from '../../api/viavia'
+import { createViaViaClient, resolveConfig, usableWithAccount } from '../../api/viavia'
 import { createMockTransport, memoryStore, mockAuthorize, MOCK_TOKEN_TTL_S, type MockScenario, type MockStore } from '../../api/viavia.mock'
 import { CALLBACK_PATH, authorizeUrl, challengeFor, createConnect, isCallbackPath, makeVerifier, redirectUriFor } from './connect'
 
@@ -185,10 +185,19 @@ describe('disconnect and 401', () => {
   })
 })
 
-describe('live and sample side by side (ViaVia OAuth live, wallet not yet)', () => {
-  it('by default OAuth, listings and /me go to real ViaVia; top-ups, purchases and the PDF stay sample until Milestone 4', () => {
+describe('live and sample side by side', () => {
+  it('by default OAuth, listings and /me go to real ViaVia; wallet, purchases and the PDF stay sample until tested live', () => {
     const c = resolveConfig({})
     expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'getListing', 'getMe', 'listListings', 'revokeToken'])
+  })
+  it('a real account is never offered sample purchases, top-ups or owned guides', () => {
+    const c = createViaViaClient({ config: resolveConfig({}) })
+    expect(['getMe', 'revokeToken'].every((op) => usableWithAccount(c, op as 'getMe'))).toBe(true)
+    expect(['createPurchase', 'topUpWallet', 'listMyPurchases', 'getPurchasePdf'].some((op) => usableWithAccount(c, op as 'getMe'))).toBe(false)
+    const sample = createViaViaClient({ config: SAMPLE })
+    expect(usableWithAccount(sample, 'createPurchase')).toBe(true)
+    const all = createViaViaClient({ config: resolveConfig({ VITE_VIAVIA_LIVE: '*' }) })
+    expect(usableWithAccount(all, 'getPurchasePdf')).toBe(true)
   })
   it('a 401 from a sample endpoint does not end a link made with real ViaVia', async () => {
     const local = storage()

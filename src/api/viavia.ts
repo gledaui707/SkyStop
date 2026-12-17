@@ -79,8 +79,12 @@ export type Transport = (url: string, init: RequestInit) => Promise<Response>
 export const VIAVIA_DEFAULT_BASE = 'https://viavia.onrender.com/api/v1'
 /** Live on viavia.onrender.com and checked from SkyStop (ViaVia reports 14 and 17 Dec 2026; docs/VALIDATION.md;
  *  `node tests/contract/viavia-live.mjs`). Add an operation here when ViaVia reports it live and it has been tested end
- *  to end. Wallet top-ups, purchases and the PDF are switched on with Milestone 4, which builds their screens. */
+ *  to end. Wallet top-ups, purchases, owned guides and the PDF are built (Milestone 4) and deployed on Render (401
+ *  without a token, 17 Dec 2026), but not yet tested with a real account and real wallet: until they are, they stay
+ *  sample and the screens hide them for a real account. */
 export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken', 'listListings', 'getListing', 'getMe']
+/** An account operation can be used with the stored token only when it goes to the system that issued the token. */
+export const usableWithAccount = (client: { sourceOf: (op: Operation) => Source }, op: Operation) => client.sourceOf(op) === client.sourceOf('exchangeToken')
 export interface ViaViaConfig { baseUrl: string; connectUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }
 /** OAuth client id registered at ViaVia (SPEC 3.8 `ApiClient`). */
 export const VIAVIA_CLIENT_ID = 'skystop'
@@ -113,6 +117,8 @@ interface Req {
   headers?: Record<string, string>
   timeoutMs?: number
   signal?: AbortSignal
+  /** The answer is a file (the PDF), not JSON. Errors are still JSON. */
+  binary?: boolean
 }
 
 const isErrorBody = (b: unknown): b is ApiErrorBody => {
@@ -153,6 +159,11 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
       clearTimeout(timer); r.signal?.removeEventListener('abort', onAbort)
     }
 
+    if (res.ok && r.binary) {
+      const blob = await res.blob().catch(() => null)
+      if (!blob?.size) throw new ViaViaError('bad_response', 'ViaVia sent an empty file.', res.status)
+      return { data: blob as T, source, status: res.status, headers: res.headers }
+    }
     const text = await res.text().catch(() => '')
     let parsed: unknown = undefined
     if (text) { try { parsed = JSON.parse(text) } catch { /* not JSON */ } }
@@ -199,12 +210,40 @@ export function createViaViaClient({ config, liveFetch = (u, i) => fetch(u, i), 
       request<TokenResponse>('exchangeToken', '/oauth/token', {
         method: 'POST', form: { grant_type: 'authorization_code', code: p.code, redirect_uri: p.redirectUri, client_id: VIAVIA_CLIENT_ID, code_verifier: p.codeVerifier }, ...o,
       }).then((r) => expect(r, (d) => typeof d?.access_token === 'string' && d.token_type === 'Bearer' && typeof d.username === 'string' && Number.isFinite(d.expires_in))),
+    /** Adds money to the (simulated) wallet. `amountEur` as ViaVia wants it: text with two decimals, e.g. "25.00". */
+    topUpWallet: (token: string, amountEur: string, o: { signal?: AbortSignal } = {}) => {
+      if (!/^\d{1,6}\.\d{2}$/.test(amountEur)) throw new ViaViaError('invalid_amount', 'Amount must have two decimals, e.g. 25.00.', 0)
+      return request<WalletBalance>('topUpWallet', '/me/wallet/top-ups', { method: 'POST', token, json: { amount_eur: amountEur }, ...o })
+        .then((r) => expect(r, (d) => typeof d?.wallet_balance_eur === 'string'))
+    },
+    /** Buys a guide. `idempotencyKey`: one per purchase attempt, reused on retries, so a retry never charges twice.
+     *  `replayed`: ViaVia answered from an earlier request with the same key (nothing charged this time). */
+    createPurchase: (token: string, listingId: number, idempotencyKey: string, o: { signal?: AbortSignal } = {}) =>
+      request<PurchaseResult>('createPurchase', '/purchases', { method: 'POST', token, json: { listing_id: listingId }, headers: { 'Idempotency-Key': idempotencyKey }, timeoutMs: 20_000, ...o })
+        .then((r) => expect(r, (d) => typeof d?.purchase?.id === 'number' && typeof d.wallet_balance_eur === 'string'))
+        .then((r) => ({ ...r, replayed: r.headers.get('Idempotent-Replayed') === 'true' })),
+    /** Every guide the user owns (bought on ViaVia or through SkyStop), newest first. */
+    listMyPurchases: (token: string, o: { signal?: AbortSignal } = {}) =>
+      request<PurchaseList>('listMyPurchases', '/me/purchases', { token, ...o }).then((r) => expect(r, (d) => Array.isArray(d?.purchases))),
+    /** The PDF of an owned guide, as a file. ViaVia answers 200 application/pdf (agreed 17 Dec 2026). */
+    getPurchasePdf: (token: string, purchaseId: number, o: { signal?: AbortSignal } = {}) =>
+      request<Blob>('getPurchasePdf', `/purchases/${encodeURIComponent(String(purchaseId))}/pdf`, { token, binary: true, headers: { Accept: 'application/pdf' }, timeoutMs: 30_000, ...o })
+        .then((r) => ({ ...r, filename: filenameOf(r.headers.get('Content-Disposition')) ?? `viavia-guide-${purchaseId}.pdf` })),
     /** Disconnect: revokes the token. Always 204 at ViaVia, also for a token that was already invalid. */
     revokeToken: (token: string, o: { timeoutMs?: number } = {}) =>
       request<void>('revokeToken', '/oauth/revoke', { method: 'POST', token, ...o }),
   }
 }
 export type ViaViaClient = ReturnType<typeof createViaViaClient>
+
+/** `inline; filename="x.pdf"` → x.pdf (also RFC 5987 filename*=UTF-8''…). Exported for tests. */
+export function filenameOf(cd: string | null): string | null {
+  if (!cd) return null
+  const star = cd.match(/filename\*\s*=\s*UTF-8''([^;]+)/i)
+  if (star) { try { return decodeURIComponent(star[1].trim()) } catch { /* fall through */ } }
+  const plain = cd.match(/filename\s*=\s*"?([^";]+)"?/i)
+  return plain ? plain[1].trim() : null
+}
 
 // ---- Waking ViaVia (Render free tier sleeps; the first request can take ~50 s) -----------------------------------------
 export type WakeStatus = 'idle' | 'checking' | 'waking' | 'up' | 'down'

@@ -6,7 +6,7 @@
 // error codes. Titles, creators, prices and ratings are invented test values. Descriptions avoid opening hours,
 // prices or other facts about real places.
 import { CITY_ACCESS, isCityAccessAirport } from '../data/cityAccess'
-import type { City, GuideDetail, GuideSummary, ListingList } from './viavia'
+import type { City, GuideDetail, GuideSummary, ListingList, Purchase } from './viavia'
 
 export type MockScenario = 'normal' | 'cold' | 'down' | 'empty' | 'error' | 'slow' | 'declined'
 
@@ -105,9 +105,13 @@ export interface MockAccountDb {
   codes: Record<string, { challenge: string; redirectUri: string; expiresAt: number; used: boolean }>
   tokens: Record<string, { username: string; expiresAt: number; revoked: boolean }>
   wallet: string
+  /** Owned guides, newest first (Milestone 4). */
+  purchases: Omit<Purchase, 'guide'>[]
+  /** Idempotency-Key → the request it was used for and its stored answer (ViaVia keeps processed keys). */
+  keys: Record<string, { listing_id: number; status: number; body: unknown }>
 }
 export interface MockStore { load(): MockAccountDb; save(db: MockAccountDb): void }
-const emptyDb = (): MockAccountDb => ({ codes: {}, tokens: {}, wallet: '8.50' })
+const emptyDb = (): MockAccountDb => ({ codes: {}, tokens: {}, wallet: '8.50', purchases: [], keys: {} })
 export const memoryStore = (db = emptyDb()): MockStore => ({ load: () => db, save: (d) => { db = d } })
 const DB_KEY = 'skystop.viavia.sample-account.v1'
 export const browserStore: MockStore = {
@@ -233,11 +237,84 @@ export function createMockTransport(scenario: MockScenario = 'normal', { delayMs
       if (r === 'not_found') return err(404, 'not_found', 'Guide not found.')
       if (r === 'unavailable') return err(410, 'listing_unavailable', 'This guide is no longer sold on ViaVia.', { listing_id: id })
       // Optional token: a bad one is a 401 (SkyStop learns the link is broken); a good one adds `purchased`.
-      if (hasAuth(init)) { if (!userFor(init)) return unauthorized(); return json(200, { ...r, purchased: false }) }
+      if (hasAuth(init)) { if (!userFor(init)) return unauthorized(); return json(200, { ...r, purchased: store.load().purchases.some((p) => p.listing_id === id) }) }
       return json(200, r)
     }
 
-    // Wallet top-ups, purchases and the PDF are added with Milestone 4.
-    return err(404, 'not_found', `The sample data does not serve ${path} yet.`)
+    // Wallet, purchases, owned guides and the PDF (SPEC I-09 – I-11). Sample wallet only: no real money anywhere.
+    if (path === '/me/wallet/top-ups' && init.method === 'POST') {
+      if (!userFor(init)) return unauthorized()
+      const amount = (JSON.parse(String(init.body ?? '{}')) as { amount_eur?: unknown }).amount_eur
+      const cents = typeof amount === 'string' && MONEY.test(amount) ? toCents(amount) : NaN
+      if (!(cents >= 1 && cents <= 50_000)) return err(422, 'invalid_amount', 'Amount must be between 0.01 and 500.00 EUR.', { min_eur: '0.01', max_eur: '500.00' })
+      const db = store.load()
+      db.wallet = fromCents(toCents(db.wallet) + cents)
+      store.save(db)
+      return json(201, { wallet_balance_eur: db.wallet })
+    }
+    if (path === '/purchases' && init.method === 'POST') {
+      const user = userFor(init)
+      if (!user) return unauthorized()
+      const key = new Headers(init.headers).get('Idempotency-Key') ?? ''
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(key)) return err(400, 'missing_idempotency_key', 'Send an Idempotency-Key header of 8 to 64 characters.')
+      const listingId = (JSON.parse(String(init.body ?? '{}')) as { listing_id?: unknown }).listing_id
+      if (!Number.isInteger(listingId) || (listingId as number) < 1) return err(400, 'invalid_param', 'listing_id must be a positive integer.', { param: 'listing_id' })
+      const db = store.load()
+      const seen = db.keys[key]
+      if (seen) {
+        if (seen.listing_id !== listingId) return err(422, 'idempotency_key_mismatch', 'This Idempotency-Key was already used for a different purchase.')
+        return json(seen.status === 201 ? 200 : seen.status, seen.body, { 'Idempotent-Replayed': 'true' })
+      }
+      const answer = (status: number, body: unknown) => { db.keys[key] = { listing_id: listingId as number, status, body }; store.save(db); return json(status, body, { 'Idempotent-Replayed': 'false' }) }
+      const f = MOCK_GUIDES.find((x) => x.id === listingId)
+      if (!f) return answer(404, { error: { code: 'not_found', message: 'Guide not found.', details: {} } })
+      if (!f.available) return answer(410, { error: { code: 'listing_unavailable', message: 'This guide is no longer sold on ViaVia.', details: { listing_id: f.id } } })
+      if (f.creator.username === user.username) return answer(403, { error: { code: 'own_listing', message: 'You cannot buy your own guide.', details: {} } })
+      const owned = db.purchases.find((x) => x.listing_id === f.id)
+      if (owned) return answer(409, { error: { code: 'already_purchased', message: 'You already own this guide.', details: { purchase_id: owned.id } } })
+      const balance = toCents(db.wallet), price = toCents(f.price_eur)
+      if (balance < price) return answer(402, { error: { code: 'insufficient_funds', message: 'Your wallet balance is too low for this guide.', details: { price_eur: f.price_eur, wallet_balance_eur: db.wallet, shortfall_eur: fromCents(price - balance) } } })
+      db.wallet = fromCents(balance - price)
+      const p = { id: 5000 + db.purchases.length + 1, listing_id: f.id, price_eur: f.price_eur, channel: 'skystop' as const, purchased_at: new Date(now()).toISOString().replace(/\.\d{3}Z$/, 'Z') }
+      db.purchases.unshift(p)
+      return answer(201, { purchase: { ...p, guide: summary(f) }, wallet_balance_eur: db.wallet })
+    }
+    if (path === '/me/purchases') {
+      if (!userFor(init)) return unauthorized()
+      const purchases = store.load().purchases.map((p) => ({ ...p, guide: summary(MOCK_GUIDES.find((x) => x.id === p.listing_id)!) }))
+      return json(200, { purchases })
+    }
+    const pdf = path.match(/^\/purchases\/([^/]+)\/pdf$/)
+    if (pdf) {
+      if (!userFor(init)) return unauthorized()
+      const p = store.load().purchases.find((x) => String(x.id) === pdf[1])
+      if (!p) return err(/^\d+$/.test(pdf[1]) ? 403 : 404, /^\d+$/.test(pdf[1]) ? 'not_owner' : 'not_found', 'This guide is not yours.')
+      const f = MOCK_GUIDES.find((x) => x.id === p.listing_id)!
+      return new Response(samplePdf(f.title), { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="viavia-${f.id}.pdf"`, 'API-Version': '1' } })
+    }
+
+    return err(404, 'not_found', `The sample data does not serve ${path}.`)
   }
+}
+
+// ---- Money and the sample PDF -------------------------------------------------------------------------------------
+const MONEY = /^\d{1,6}\.\d{2}$/
+const toCents = (m: string) => Math.round(Number(m) * 100)
+const fromCents = (c: number) => (c / 100).toFixed(2)
+
+/** A one-page PDF that says it is sample data (never a real ViaVia guide). */
+export function samplePdf(title: string): string {
+  const esc = (t: string) => t.replace(/[\\()]/g, (c) => `\\${c}`).replace(/[^\x20-\x7e]/g, '?')
+  const text = `BT /F1 20 Tf 72 760 Td (${esc(title)}) Tj 0 -32 Td /F1 12 Tf (Sample guide: SkyStop test data, not a real ViaVia PDF.) Tj ET`
+  return `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj
+4 0 obj<</Length ${text.length}>>stream
+${text}
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+`
 }

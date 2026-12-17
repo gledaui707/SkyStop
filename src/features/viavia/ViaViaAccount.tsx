@@ -1,14 +1,17 @@
 // ViaVia account linking on SkyStop's own screens (plan pieces F and G): the Profile section (connect, "Connected as
 // @user", wallet balance, disconnect, "Connect again" after a 401) and the screen ViaVia redirects back to.
 import { useEffect, useState } from 'react'
-import { BookOpen, Link2, Unlink, Wallet } from 'lucide-react'
-import { Button, Notice, Pill, SectionHeader, Skeleton, Surface, cx } from '../../components/ui'
+import { BookOpen, ChevronRight, FileText, Link2, Plus, Unlink, Wallet } from 'lucide-react'
+import { Button, EmptyState, Notice, Pill, SectionHeader, Sheet, Skeleton, Surface, cx } from '../../components/ui'
 import { useApp, type Route } from '../../store'
 import { viavia, viaviaUsesSampleData } from '../../api/viavia'
 import { MOCK_USERNAME } from '../../api/viavia.mock'
 import { connectMessage, useViaViaConnection, viaviaConnect, type CallbackResult } from './connect'
 import { errorText, useViaViaQuery } from './useViaVia'
-import { fmtPrice } from './guides'
+import { fmtGuideLength, fmtPrice } from './guides'
+import { useWallet } from './wallet'
+import { TopUpChooser, usePdfOpener } from './BuyGuide'
+import { usableWithAccount, type PurchaseList } from '../../api/viavia'
 
 /** True while ViaVia's own sign-in is simulated by the sample account. */
 const sampleAccount = () => viavia.sourceOf('exchangeToken') === 'mock'
@@ -34,7 +37,9 @@ export function ViaViaAccount() {
   // The balance changes (top-ups, purchases): always fetched fresh. A 401 here ends the link (handled in the client).
   // The wallet is asked only from the system that issued the token: a real account never gets a sample balance.
   const walletLive = viavia.sourceOf('getMe') === viavia.sourceOf('exchangeToken')
-  const me = useViaViaQuery(token && walletLive ? `me:${token.slice(-12)}` : null, (signal) => viavia.getMe(token!, { signal }), { keep: false, op: 'getMe' })
+  const me = useWallet(token, { enabled: walletLive })
+  const [topping, setTopping] = useState(false)
+  const [guidesOpen, setGuidesOpen] = useState(false)
   useEffect(() => { if (c.status !== 'none') setLeft(null) }, [c.status])
 
   const disconnect = async () => {
@@ -69,12 +74,23 @@ export function ViaViaAccount() {
           <div className="flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4">
             <Wallet size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
             <span className="flex-1 text-sub text-muted-text">Wallet balance</span>
-            {me.status === 'ready' ? <span className="text-body font-semibold tabular-nums">{fmtPrice(me.data.wallet_balance_eur)}</span>
+            {me.status === 'ready' && me.balance != null ? <span className="text-body font-semibold tabular-nums">{fmtPrice(me.balance)}</span>
               : me.status === 'error' ? <button type="button" onClick={me.retry} className="min-h-9 text-sub font-semibold text-accent-dark">Try again</button>
               : <Skeleton className="h-5 w-16" />}
           </div>
         )}
-        {c.status === 'connected' && me.status === 'error' && me.error.code !== 'unauthorized' && <p role="status" className="text-cap text-muted-text">{errorText(me.error)}</p>}
+        {c.status === 'connected' && me.status === 'error' && me.error && me.error.code !== 'unauthorized' && <p role="status" className="text-cap text-muted-text">{errorText(me.error)}</p>}
+        {token && walletLive && usableWithAccount(viavia, 'topUpWallet') && (topping
+          ? <div className="grid gap-2"><p className="text-sub font-semibold">Top up your ViaVia wallet</p><TopUpChooser token={token} onDone={() => setTopping(false)} />
+              <Button variant="tertiary" size="sm" onClick={() => setTopping(false)}>Close</Button></div>
+          : <Button variant="secondary" size="sm" icon={Plus} onClick={() => setTopping(true)} className="justify-self-start">Top up wallet</Button>)}
+        {token && usableWithAccount(viavia, 'listMyPurchases') && (
+          <button type="button" onClick={() => setGuidesOpen(true)} className="press flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4 text-left">
+            <FileText size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
+            <span className="flex-1 text-sub font-semibold">My ViaVia guides</span>
+            <ChevronRight size={18} aria-hidden="true" className="text-muted-text" />
+          </button>
+        )}
 
         {sampleAccount() && c.status !== 'connected' && (
           <Notice>ViaVia's sign-in is not live yet. Connecting uses a <strong>sample account</strong> (@{MOCK_USERNAME}) kept in this browser: no ViaVia page opens and no real wallet is used.</Notice>
@@ -88,7 +104,35 @@ export function ViaViaAccount() {
           : <Button icon={Link2} onClick={connect} disabled={busy}>{busy ? 'Opening ViaVia…' : c.status === 'ended' ? 'Connect again' : 'Connect ViaVia'}</Button>}
         {c.status === 'connected' && <p className="text-cap text-muted-text">Connected in this browser only.{walletLive && viaviaUsesSampleData('getMe') ? ' The wallet balance is sample data.' : ''}</p>}
       </Surface>
+      {token && <MyGuides token={token} open={guidesOpen} onClose={() => setGuidesOpen(false)} />}
     </section>
+  )
+}
+
+/** Every guide the traveller owns on ViaVia (bought in SkyStop or on the website), with the PDF. */
+function MyGuides({ token, open, onClose }: { token: string; open: boolean; onClose: () => void }) {
+  const q = useViaViaQuery<PurchaseList>(open ? `purchases:${token.slice(-12)}` : null, (signal) => viavia.listMyPurchases(token, { signal }), { keep: false, op: 'listMyPurchases' })
+  const pdf = usePdfOpener()
+  return (
+    <Sheet open={open} onClose={onClose} title="My ViaVia guides">
+      <div className="grid gap-3">
+        {viaviaUsesSampleData('listMyPurchases') && <Notice>Sample data: these purchases are SkyStop test data, not your ViaVia account.</Notice>}
+        {q.status === 'ready' ? (q.data.purchases.length === 0
+          ? <EmptyState icon={BookOpen} title="No guides yet">Guides you buy, in SkyStop or on ViaVia, show here.</EmptyState>
+          : <ul className="grid gap-2.5">{q.data.purchases.map((p) => (
+              <li key={p.id} className="panel grid gap-2 rounded-card p-3.5">
+                <p className="text-card font-semibold leading-snug">{p.guide.title}</p>
+                <p className="text-cap text-muted-text">{[p.guide.kind === 'layover' ? 'Layover guide' : 'Destination guide', fmtGuideLength(p.guide.duration_minutes), fmtPrice(p.price_eur),
+                  p.channel === 'skystop' ? 'bought in SkyStop' : 'bought on ViaVia', new Date(p.purchased_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')}</p>
+                {!p.guide.available && <Pill tone="warning" className="justify-self-start">No longer sold. You keep it.</Pill>}
+                <Button variant="secondary" size="sm" icon={FileText} onClick={() => void pdf.open(token, p.id)} disabled={pdf.busy != null} className="justify-self-start">
+                  {pdf.busy === p.id ? 'Opening…' : 'Open PDF'}</Button>
+              </li>))}</ul>)
+        : q.status === 'error' ? <div role="alert" className="grid gap-2"><p className="text-sub text-muted-text">{errorText(q.error)}</p><Button variant="secondary" size="sm" onClick={q.retry} className="justify-self-start">Try again</Button></div>
+        : <div role="status" aria-label="Loading your guides" className="grid gap-2"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
+        {pdf.error && <Notice tone="warn">{pdf.error}</Notice>}
+      </div>
+    </Sheet>
   )
 }
 

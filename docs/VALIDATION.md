@@ -857,3 +857,28 @@ sample until Milestone 4 builds and tests their screens. `npm run typecheck` exi
 skipped; `npm run build` OK. Browser, localhost:5173, 390 × 844: AXR7KD Journey shows ViaVia's real guides (2 Singapore
 layover guides within 8h 20m, 2 Paris guides, real covers), no "Sample data" label; guide sheet loads
 `/listings/163?airport=SIN` 200 with creator @Mr_Layover and price €4.50.
+
+### Milestone 4: buying guides, wallet top-up, My guides and the PDF (17 Dec 2026)
+
+Built against the contract (`docs/integration/viavia-v1.yaml`, now Bert's 17 Dec version: PDF is `200 application/pdf` with `Content-Disposition`, new `502`) and the labelled sample account.
+
+- `src/api/viavia.ts`: `topUpWallet` (refuses amounts without two decimals), `createPurchase` (Idempotency-Key header, `replayed` from `Idempotent-Replayed`), `listMyPurchases`, `getPurchasePdf` (file, name from `Content-Disposition`), `usableWithAccount`.
+- `src/api/viavia.mock.ts`: sample wallet, purchases with stored keys (replay 200, mismatch 422), 400/402/403/404/409/410, owned guides, a one-page sample PDF.
+- `src/features/viavia/purchase.ts` (logic), `wallet.ts` (one balance for Profile and the guide sheet), `BuyGuide.tsx` (buy panel, top-up chooser, PDF opener), `ViaViaAccount.tsx` (Top up wallet, My ViaVia guides).
+
+Commands and results:
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | OK, no errors |
+| `npm test` | 23 files passed, 1 skipped; 372 tests passed, 1 skipped |
+| `npm run build` | OK (`index-BNEbpn6Y.js`) |
+| `node tests/contract/viavia-live.mjs` | All passed (56 checks), including `/me/purchases` and the PDF: 401 `unauthorized` without a token |
+| `curl` POST `/me/wallet/top-ups`, POST `/purchases` without a token / with a bad token | 401 `unauthorized` (deployed on Render) |
+| CORS preflight POST `/purchases` from skystop.vercel.app | 204; allows `Authorization, Content-Type, Idempotency-Key`; exposes `Content-Disposition` |
+
+Tests added: `src/features/viavia/purchase.test.ts` (15: lost answer retried with the same key and charged once, network/5xx keep the key, definite answers free it, 402 → chips → top-up → buy, 409/410/404/403/422/401/429, amount parsing, PDF file and name, 502), 5 contract tests (TopUpRequest, PurchaseRequest, PurchaseResult, PurchaseList, WalletBalance, Error bodies, PDF statuses), 1 test that a real account is never offered sample purchases.
+
+Browser (localhost, `?viavia=mock`, sample account @sample_traveller): AXR7KD → "Gardens by the Bay" €15.00 with wallet €8.50 → "€6.50 short", chips +€7.00 / +€10.00 / +€25.00 → +€7.00 → "Pay €15.00 (balance €15.50 → €0.50)" → "Bought for €15.00, wallet balance now €0.50" → Open PDF downloaded the sample PDF (the pane blocks pop-ups from automated clicks, so the download fallback ran). Profile → My ViaVia guides lists it, "bought in SkyStop". No console errors other than the sample covers' placeholder host.
+
+Not yet done: a purchase and top-up on the real ViaVia wallet. Those four operations stay on sample data by default until Gleda does that test; a real account sees "Buying and opening guides in SkyStop starts once ViaVia's purchases are live" instead.

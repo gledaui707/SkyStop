@@ -20,8 +20,8 @@ info:
       decimals (`"12.00"`), times are ISO 8601 UTC, airports are IATA airport
       codes, cities are IATA city codes (`PAR`, `LON`).
     - CORS allows only `https://skystop.vercel.app` and `http://localhost:*`.
-    - The PDF URL never appears in a response body. It is only reachable
-      through the redirect of `GET /purchases/{purchase_id}/pdf`.
+    - The PDF URL never appears in any response. Buyers get the file itself
+      from `GET /purchases/{purchase_id}/pdf`.
     - Inside v1 only additive changes are allowed: new optional fields, new
       endpoints. Clients must ignore fields they do not know.
 
@@ -387,7 +387,11 @@ paths:
       tags: [purchases]
       operationId: getPurchasePdf
       summary: Open the PDF of an owned guide
-      description: Redirects to the PDF. Open it in the browser, do not fetch it with JavaScript.
+      description: |
+        Returns the PDF file itself, so SkyStop can fetch it with the token and
+        show it. `Content-Disposition` is exposed to the browser (CORS).
+        Changed on 17 Dec 2026, before this endpoint was first deployed: it was
+        a 302 redirect in the first draft.
       security:
         - bearerAuth: []
       parameters:
@@ -398,14 +402,19 @@ paths:
             type: integer
             minimum: 1
       responses:
-        '302':
-          description: Redirect to the PDF.
+        '200':
+          description: The PDF file.
           headers:
-            Location:
-              description: URL of the PDF.
+            Content-Disposition:
+              description: How to show the file, with a file name based on the guide's title.
               schema:
                 type: string
-                format: uri
+              example: inline; filename="48_hours_in_Paris.pdf"
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -421,6 +430,17 @@ paths:
                   details: {}
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: ViaVia could not read the file from its storage. Trying again later can work.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: internal_error
+                  message: The PDF is temporarily unavailable, try again later.
+                  details: {}
 
   /oauth/token:
     post:

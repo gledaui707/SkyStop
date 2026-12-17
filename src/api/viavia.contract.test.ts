@@ -193,3 +193,76 @@ describe('account linking follows the contract (Milestone 3)', () => {
     expect((await t(BASE + '/me', { headers: { Authorization: `Bearer ${tok}` } })).status).toBe(401)
   })
 })
+
+describe('wallet, purchases and the PDF follow the contract (Milestone 4)', () => {
+  const setup = () => {
+    const db = memoryStore()
+    const t = createMockTransport('normal', { delayMs: 0, store: db })
+    const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk', challenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+    const redirect = 'https://skystop.vercel.app/connect/viavia/callback'
+    const token = async () => {
+      const code = new URL(mockAuthorize(`https://viavia.onrender.com/connect?client_id=skystop&redirect_uri=${encodeURIComponent(redirect)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=s`, { store: db })).searchParams.get('code')!
+      const r = await t(BASE + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: 'skystop', code_verifier: verifier }).toString() })
+      return (await r.json()).access_token as string
+    }
+    const auth = (tok: string, extra: Record<string, string> = {}) => ({ Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', ...extra })
+    const buy = (tok: string, listing_id: number, key: string) => t(BASE + '/purchases', { method: 'POST', headers: auth(tok, { 'Idempotency-Key': key }), body: JSON.stringify({ listing_id }) })
+    const topUp = (tok: string, amount_eur: unknown) => t(BASE + '/me/wallet/top-ups', { method: 'POST', headers: auth(tok), body: JSON.stringify({ amount_eur }) })
+    return { t, token, auth, buy, topUp }
+  }
+
+  it('requests SkyStop sends are valid TopUpRequest / PurchaseRequest', () => {
+    expect(check('TopUpRequest', { amount_eur: '25.00' })).toBe('')
+    expect(check('TopUpRequest', { amount_eur: 25 })).not.toBe('')
+    expect(check('PurchaseRequest', { listing_id: 9102 })).toBe('')
+    expect(contract.paths['/purchases'].post.parameters.find((p: { name: string }) => p.name === 'Idempotency-Key').schema.pattern).toBe('^[A-Za-z0-9_-]{8,64}$')
+  })
+  it('POST /me/wallet/top-ups → 201 WalletBalance; 422 invalid_amount; 401 without token', async () => {
+    const { token, topUp, t } = setup(); const tok = await token()
+    const r = await topUp(tok, '25.00'); expect(r.status).toBe(201)
+    const b = await r.json(); expect(check('WalletBalance', b)).toBe(''); expect(b.wallet_balance_eur).toBe('33.50')
+    for (const bad of ['0.00', '500.01', 25, '25']) {
+      const e = await topUp(tok, bad); expect(e.status).toBe(422)
+      const eb = await e.json(); expect(check('Error', eb)).toBe(''); expect(eb.error).toMatchObject({ code: 'invalid_amount', details: { min_eur: '0.01', max_eur: '500.00' } })
+    }
+    expect((await t(BASE + '/me/wallet/top-ups', { method: 'POST', body: '{"amount_eur":"1.00"}' })).status).toBe(401)
+    expect(documented('/me/wallet/top-ups', 'post')).toEqual(expect.arrayContaining([201, 401, 422]))
+  })
+  it('POST /purchases → 201 PurchaseResult, replay with the same key → 200 + Idempotent-Replayed, charged once', async () => {
+    const { token, buy, t, auth } = setup(); const tok = await token()
+    const a = await buy(tok, 9102, 'key-aaaaaaaa'); expect(a.status).toBe(201)
+    const ab = await a.json(); expect(check('PurchaseResult', ab)).toBe(''); expect(ab.wallet_balance_eur).toBe('0.50'); expect(ab.purchase.channel).toBe('skystop')
+    const b = await buy(tok, 9102, 'key-aaaaaaaa'); expect(b.status).toBe(200); expect(b.headers.get('Idempotent-Replayed')).toBe('true')
+    expect(await b.json()).toEqual(ab)
+    const me = await (await t(BASE + '/me', { headers: auth(tok) })).json(); expect(me.wallet_balance_eur).toBe('0.50')
+    const list = await (await t(BASE + '/me/purchases', { headers: auth(tok) })).json()
+    expect(check('PurchaseList', list)).toBe(''); expect(list.purchases).toHaveLength(1)
+    expect(documented('/purchases', 'post')).toEqual(expect.arrayContaining([200, 201, 400, 401, 402, 403, 404, 409, 410, 422]))
+  })
+  it('POST /purchases errors: 400, 402 with shortfall, 409, 410, 403, 404, 422 mismatch (all Error bodies)', async () => {
+    const { token, buy, t } = setup(); const tok = await token()
+    const expectErr = async (r: Response, status: number, code: string) => { expect(r.status).toBe(status); const b = await r.json(); expect(check('Error', b)).toBe(''); expect(b.error.code).toBe(code); return b.error }
+    await expectErr(await t(BASE + '/purchases', { method: 'POST', headers: { Authorization: `Bearer ${tok}` }, body: '{"listing_id":9102}' }), 400, 'missing_idempotency_key')
+    const short = await expectErr(await buy(tok, 9101, 'key-short-1'), 402, 'insufficient_funds')
+    expect(short.details).toEqual({ price_eur: '15.00', wallet_balance_eur: '8.50', shortfall_eur: '6.50' })
+    await buy(tok, 9107, 'key-bought-1')
+    expect((await expectErr(await buy(tok, 9107, 'key-bought-2'), 409, 'already_purchased')).details.purchase_id).toEqual(expect.any(Number))
+    await expectErr(await buy(tok, 9199, 'key-hidden-1'), 410, 'listing_unavailable')
+    await expectErr(await buy(tok, 1, 'key-missing-1'), 404, 'not_found')
+    await expectErr(await buy(tok, 9102, 'key-bought-1'), 422, 'idempotency_key_mismatch')
+    expect(ERROR_CODES).toEqual(expect.arrayContaining(['insufficient_funds', 'already_purchased', 'listing_unavailable', 'own_listing', 'idempotency_key_mismatch', 'missing_idempotency_key']))
+  })
+  it('GET /purchases/{id}/pdf → 200 application/pdf inline with a filename; 403 for another purchase; 401 without token', async () => {
+    const { token, buy, t, auth } = setup(); const tok = await token()
+    const id = (await (await buy(tok, 9107, 'key-pdf-0001')).json()).purchase.id
+    const r = await t(BASE + `/purchases/${id}/pdf`, { headers: auth(tok) })
+    expect(r.status).toBe(200); expect(r.headers.get('Content-Type')).toBe('application/pdf')
+    expect(r.headers.get('Content-Disposition')).toMatch(/^inline; filename=".+\.pdf"$/)
+    expect((await r.text()).startsWith('%PDF-')).toBe(true)
+    const other = await t(BASE + '/purchases/999999/pdf', { headers: auth(tok) }); expect(other.status).toBe(403); expect((await other.json()).error.code).toBe('not_owner')
+    expect((await t(BASE + `/purchases/${id}/pdf`)).status).toBe(401)
+    const pdf = contract.paths['/purchases/{purchase_id}/pdf'].get.responses
+    expect(Object.keys(pdf).map(Number)).toEqual(expect.arrayContaining([200, 401, 403, 404, 502]))
+    expect(pdf['200'].content['application/pdf']).toBeTruthy(); expect(pdf['302']).toBeUndefined()
+  })
+})

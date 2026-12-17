@@ -16,6 +16,8 @@ import type { ResolvedJourney } from '../../data/journeys'
 export type GuideTrip = Pick<ResolvedJourney, 'connection'> & { destination?: string | null; layover: Pick<ResolvedJourney['layover'], 'arrivalLocal' | 'usableMin'> }
 import { viavia, viaviaUsesSampleData, type GuideDetail, type GuideSummary, type ListingList } from '../../api/viavia'
 import { errorText, useViaViaQuery, useWakeStatus, type QueryState } from './useViaVia'
+import { BuyPanel } from './BuyGuide'
+import { useViaViaConnection } from './connect'
 import { fmtGuideLength, fmtPrice, fmtRating, isNightLayover, orderByInterests } from './guides'
 
 const cityName = (code: string) => airportInfo(code)?.city ?? code
@@ -106,7 +108,7 @@ export function JourneyGuides({ j, rec }: { j: GuideTrip; rec: CityAccessRecord 
         <p className="text-sub text-muted-text">Routes written by ViaVia's travel creators, for your layover and your trip.</p>
       </div>
       {sample && (
-        <Notice>ViaVia is not connected yet. The guides below are <b className="text-ink">sample data</b> for testing SkyStop, not real ViaVia guides.</Notice>
+        <Notice>The guides below are <b className="text-ink">sample data</b> for testing SkyStop, not real ViaVia guides.</Notice>
       )}
       {wake === 'waking' && !sample && (
         <div role="status" className="panel flex items-center gap-3 rounded-card p-3.5">
@@ -206,8 +208,11 @@ function GuideCover({ g, className, iconSize }: { g: Pick<GuideSummary, 'cover_u
 
 function GuideSheet({ open, onClose, usableMin }: { open: { guide: GuideSummary; airport?: string } | null; onClose: () => void; usableMin: number }) {
   const g = open?.guide
-  const detail = useViaViaQuery<GuideDetail>(open ? `listing:${open.guide.id}:${open.airport ?? ''}` : null,
-    (signal) => viavia.getListing(open!.guide.id, { airport: open!.airport }, { signal }), { op: 'getListing' })
+  // With the token, ViaVia also says whether the traveller already owns the guide (`purchased`).
+  const conn = useViaViaConnection()
+  const token = conn.status === 'connected' ? conn.token : undefined
+  const detail = useViaViaQuery<GuideDetail>(open ? `listing:${open.guide.id}:${open.airport ?? ''}:${token ? token.slice(-8) : 'anon'}` : null,
+    (signal) => viavia.getListing(open!.guide.id, { airport: open!.airport, token }, { signal }), { op: 'getListing', keep: !token })
   const d = detail.status === 'ready' ? detail.data : null
   const gone = detail.status === 'error' && (detail.error.code === 'listing_unavailable' || detail.error.code === 'not_found')
   const sample = viaviaUsesSampleData('getListing')
@@ -251,13 +256,7 @@ function GuideSheet({ open, onClose, usableMin }: { open: { guide: GuideSummary;
                 Your usable layover is <b className="text-ink">{fmtDur(usableMin)}</b> after SkyStop's connection buffer.</span></p>
           )}
 
-          {!gone && (
-            <div className="panel flex items-center justify-between gap-3 rounded-card p-4">
-              <span className="min-w-0"><span className="block text-cap text-muted-text">Price on ViaVia</span>
-                <span className="text-h2 font-bold tabular-nums">{fmtPrice(g.price_eur)}</span></span>
-              <span className="text-right text-cap text-muted-text">PDF guide<br />sold by ViaVia</span>
-            </div>
-          )}
+          <BuyPanel guide={g} purchased={d?.purchased} gone={gone} />
         </div>
       </>)}
     </Sheet>
