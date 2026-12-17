@@ -831,3 +831,9 @@ removed, "Connected as @gleda", token valid 30 days, wallet line says it appears
 Requests: `POST /api/v1/oauth/token` 200 (328 ms), `GET /api/v1/health` 200. Disconnect → `POST /api/v1/oauth/revoke`
 204 (223 ms), token forgotten. Not checked yet: production URL (not pushed), declined consent on real ViaVia, and a 401
 after revoke (needs `/me` or `/listings/{id}` live).
+
+Production (17 Dec 2026, pushed `5b0bf7b..07a1712`, bundle `index-C7GiBDAA.js`), https://skystop.vercel.app, 390 × 844,
+real ViaVia: preflight from `https://skystop.vercel.app` 204. Connect → ViaVia consent page ("Signed in as @gleda") →
+**Decline** → back on SkyStop, "You did not allow SkyStop…", nothing stored, no token request, URL `/`. Try again →
+the owner pressed **Allow** → "Connected as @gleda", `POST /api/v1/oauth/token` 200 (489 ms), token valid 30 days,
+verifier removed, URL `/`. Left connected. Revoke on production not repeated (tested on localhost: 204).
