@@ -186,9 +186,9 @@ describe('disconnect and 401', () => {
 })
 
 describe('live and sample side by side (ViaVia OAuth live, wallet not yet)', () => {
-  it('by default the token exchange and revoke go to real ViaVia, listings and wallet stay sample', () => {
+  it('by default OAuth, listings and /me go to real ViaVia; top-ups, purchases and the PDF stay sample until Milestone 4', () => {
     const c = resolveConfig({})
-    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'revokeToken'])
+    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'getListing', 'getMe', 'listListings', 'revokeToken'])
   })
   it('a 401 from a sample endpoint does not end a link made with real ViaVia', async () => {
     const local = storage()

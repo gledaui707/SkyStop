@@ -12,7 +12,8 @@
     "test:e2e": "node tests/e2e/journey.mjs",
     "test:live": "node tests/e2e/live.mjs",
     "test:layout": "node tests/e2e/layout-audit.mjs",
-    "test:contract:live": "node tests/contract/skystop-live.mjs"
+    "test:contract:live": "node tests/contract/skystop-live.mjs",
+    "test:contract:viavia": "node tests/contract/viavia-live.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

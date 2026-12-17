@@ -77,9 +77,10 @@ export type Transport = (url: string, init: RequestInit) => Promise<Response>
 
 // ---- Configuration ------------------------------------------------------------------------------------------------
 export const VIAVIA_DEFAULT_BASE = 'https://viavia.onrender.com/api/v1'
-/** Live on viavia.onrender.com and checked from SkyStop (ViaVia status report 14 Dec 2026; docs/VALIDATION.md).
- *  Add an operation here when ViaVia reports it live and it has been tested end to end. */
-export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken']
+/** Live on viavia.onrender.com and checked from SkyStop (ViaVia reports 14 and 17 Dec 2026; docs/VALIDATION.md;
+ *  `node tests/contract/viavia-live.mjs`). Add an operation here when ViaVia reports it live and it has been tested end
+ *  to end. Wallet top-ups, purchases and the PDF are switched on with Milestone 4, which builds their screens. */
+export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken', 'listListings', 'getListing', 'getMe']
 export interface ViaViaConfig { baseUrl: string; connectUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }
 /** OAuth client id registered at ViaVia (SPEC 3.8 `ApiClient`). */
 export const VIAVIA_CLIENT_ID = 'skystop'

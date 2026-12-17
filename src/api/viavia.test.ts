@@ -11,14 +11,14 @@ const client = (liveFetch: Transport) => createViaViaClient({ config: allLive, l
 const caught = async (p: Promise<unknown>) => { try { await p } catch (e) { return e as ViaViaError } throw new Error('expected a rejection') }
 
 describe('configuration', () => {
-  it('defaults to the operations ViaVia has live (health, token, revoke), the rest sample, and the production base URL', () => {
+  it('defaults to the operations ViaVia has live and SkyStop uses (health, OAuth, listings, me), the rest sample, and the production base URL', () => {
     const c = resolveConfig({})
-    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'revokeToken']); expect(c.baseUrl).toBe('https://viavia.onrender.com/api/v1'); expect(c.scenario).toBe('normal')
+    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'getListing', 'getMe', 'listListings', 'revokeToken']); expect(c.baseUrl).toBe('https://viavia.onrender.com/api/v1'); expect(c.scenario).toBe('normal')
   })
   it('?viavia_live= replaces the list for this tab; an empty env list keeps the default', () => {
     expect([...resolveConfig({}, '?viavia_live=getHealth').live]).toEqual(['getHealth'])
     expect(resolveConfig({}, '?viavia_live=').live.size).toBe(0)
-    expect(resolveConfig({ VITE_VIAVIA_LIVE: '' }).live.size).toBe(3)
+    expect(resolveConfig({ VITE_VIAVIA_LIVE: '' }).live.size).toBe(6)
   })
   it('switches endpoints on one by one', () => {
     const c = resolveConfig({ VITE_VIAVIA_LIVE: 'getHealth, listListings,unknownOp' })

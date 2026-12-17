@@ -837,3 +837,23 @@ real ViaVia: preflight from `https://skystop.vercel.app` 204. Connect → ViaVia
 **Decline** → back on SkyStop, "You did not allow SkyStop…", nothing stored, no token request, URL `/`. Try again →
 the owner pressed **Allow** → "Connected as @gleda", `POST /api/v1/oauth/token` 200 (489 ms), token valid 30 days,
 verifier removed, URL `/`. Left connected. Revoke on production not repeated (tested on localhost: 204).
+
+### Live ViaVia guides and wallet (17 Dec 2026)
+
+ViaVia reported `/listings`, `/listings/{id}`, `/me`, `/me/wallet/top-ups`, `/purchases`, `/me/purchases` and the PDF
+live (17 Dec). Its updated `viavia-v1.yaml` (PDF as `200 application/pdf`, new `502 internal_error`) was not received
+as a file and `/openapi.json` returns 404, so the copy in `docs/integration/` is not updated yet.
+
+New read-only live check `npm run test:contract:viavia` (`tests/contract/viavia-live.mjs`, GET only, Ajv against
+`viavia-v1.yaml`): **all passed**. Health 200; layover guides SIN ≤500 (2), LIS ≤108 (2), DXB ≤170 (2), all layover
+guides that fit; destination guides CDG→PAR (2), JFK→NYC (1), SIN (1), HND→TYO (1); unknown airport 200 with `city:
+null`; no PDF URL in any listing; `/listings/163?airport=SIN` 200 `GuideDetail` without `purchased`; 400
+`invalid_param` (lower-case airport, unknown kind); 404 `not_found`; 401 `unauthorized` for `/me` (no token, bad
+token), `/me/purchases` and the PDF without a token; every response `API-Version: 1` and CORS for
+`https://skystop.vercel.app`. ViaVia does not call SkyStop's city-access from Render yet, so `min_layover_minutes` is null.
+
+Switched on: `LIVE_BY_DEFAULT` += `listListings, getListing, getMe`. Top-ups, purchases, owned guides and the PDF stay
+sample until Milestone 4 builds and tests their screens. `npm run typecheck` exit 0; `npx vitest run` 351 passed, 1
+skipped; `npm run build` OK. Browser, localhost:5173, 390 × 844: AXR7KD Journey shows ViaVia's real guides (2 Singapore
+layover guides within 8h 20m, 2 Paris guides, real covers), no "Sample data" label; guide sheet loads
+`/listings/163?airport=SIN` 200 with creator @Mr_Layover and price €4.50.
