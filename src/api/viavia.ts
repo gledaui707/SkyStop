@@ -82,7 +82,7 @@ export const VIAVIA_DEFAULT_BASE = 'https://viavia.onrender.com/api/v1'
  *  to end. Wallet top-ups, purchases, owned guides and the PDF are built (Milestone 4) and deployed on Render (401
  *  without a token, 17 Dec 2026), but not yet tested with a real account and real wallet: until they are, they stay
  *  sample and the screens hide them for a real account. */
-export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken', 'listListings', 'getListing', 'getMe']
+export const LIVE_BY_DEFAULT: readonly Operation[] = ['getHealth', 'exchangeToken', 'revokeToken', 'listListings', 'getListing', 'getMe', 'topUpWallet', 'createPurchase', 'listMyPurchases', 'getPurchasePdf']
 /** An account operation can be used with the stored token only when it goes to the system that issued the token. */
 export const usableWithAccount = (client: { sourceOf: (op: Operation) => Source }, op: Operation) => client.sourceOf(op) === client.sourceOf('exchangeToken')
 export interface ViaViaConfig { baseUrl: string; connectUrl: string; live: ReadonlySet<Operation>; scenario: MockScenario }

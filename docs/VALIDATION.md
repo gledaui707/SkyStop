@@ -882,3 +882,20 @@ Tests added: `src/features/viavia/purchase.test.ts` (15: lost answer retried wit
 Browser (localhost, `?viavia=mock`, sample account @sample_traveller): AXR7KD → "Gardens by the Bay" €15.00 with wallet €8.50 → "€6.50 short", chips +€7.00 / +€10.00 / +€25.00 → +€7.00 → "Pay €15.00 (balance €15.50 → €0.50)" → "Bought for €15.00, wallet balance now €0.50" → Open PDF downloaded the sample PDF (the pane blocks pop-ups from automated clicks, so the download fallback ran). Profile → My ViaVia guides lists it, "bought in SkyStop". No console errors other than the sample covers' placeholder host.
 
 Not yet done: a purchase and top-up on the real ViaVia wallet. Those four operations stay on sample data by default until Gleda does that test; a real account sees "Buying and opening guides in SkyStop starts once ViaVia's purchases are live" instead.
+
+### Live buying switched on by default (18 Dec 2026)
+
+Why: Bert, connected with his real ViaVia account on https://skystop.vercel.app, saw "Buying and opening guides in SkyStop starts once ViaVia's purchases are live" on a €5.50 guide. ViaVia has those endpoints deployed; SkyStop still routed them to sample data by default.
+
+Change: `LIVE_BY_DEFAULT` += `topUpWallet, createPurchase, listMyPurchases, getPurchasePdf` in `src/api/viavia.ts`, so every ViaVia operation now goes to real ViaVia by default. `VITE_VIAVIA_LIVE`, `?viavia_live=` and `?viavia=mock` still override it. Tests updated: the default list now has all ten operations, and a real account is still never offered sample purchases when a narrower list is set.
+
+| Check | Result |
+|---|---|
+| `curl` without a token: POST `/purchases`, GET `/me/purchases`, POST `/me/wallet/top-ups`, GET `/purchases/1/pdf` | 401 `unauthorized` (all deployed on Render) |
+| CORS preflight POST `/purchases` from skystop.vercel.app | 204; allows `Authorization, Content-Type, Idempotency-Key`; exposes `Content-Disposition` |
+| `npm run typecheck` | OK |
+| `npm test` | 23 files passed, 1 skipped; 372 tests passed, 1 skipped |
+| `npm run build` | OK |
+| `node tests/contract/viavia-live.mjs` | All passed |
+
+Not yet done: a top-up, purchase and PDF on a real ViaVia wallet through SkyStop. Bert is doing the first one on production; the result goes here.

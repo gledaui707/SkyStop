@@ -110,7 +110,7 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
     )
   }
 
-  // Connected to real ViaVia, but its purchase endpoints are not deployed yet: say so instead of failing.
+  // Connected to real ViaVia while its purchase operations are routed to sample data (a test list): say so instead of failing.
   if (!usableWithAccount(viavia, 'createPurchase')) return (
     <div className="panel grid gap-3 rounded-card p-4">
       {priceRow}

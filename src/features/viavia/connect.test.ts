@@ -186,12 +186,14 @@ describe('disconnect and 401', () => {
 })
 
 describe('live and sample side by side', () => {
-  it('by default OAuth, listings and /me go to real ViaVia; wallet, purchases and the PDF stay sample until tested live', () => {
+  it('by default OAuth, listings, /me, the wallet, purchases and the PDF all go to real ViaVia', () => {
     const c = resolveConfig({})
-    expect([...c.live].sort()).toEqual(['exchangeToken', 'getHealth', 'getListing', 'getMe', 'listListings', 'revokeToken'])
+    expect([...c.live].sort()).toEqual(['createPurchase', 'exchangeToken', 'getHealth', 'getListing', 'getMe', 'getPurchasePdf', 'listListings', 'listMyPurchases', 'revokeToken', 'topUpWallet'])
   })
   it('a real account is never offered sample purchases, top-ups or owned guides', () => {
-    const c = createViaViaClient({ config: resolveConfig({}) })
+    const byDefault = createViaViaClient({ config: resolveConfig({}) })
+    expect(['getMe', 'revokeToken', 'createPurchase', 'topUpWallet', 'listMyPurchases', 'getPurchasePdf'].every((op) => usableWithAccount(byDefault, op as 'getMe'))).toBe(true)
+    const c = createViaViaClient({ config: resolveConfig({ VITE_VIAVIA_LIVE: 'getHealth,exchangeToken,revokeToken,listListings,getListing,getMe' }) })
     expect(['getMe', 'revokeToken'].every((op) => usableWithAccount(c, op as 'getMe'))).toBe(true)
     expect(['createPurchase', 'topUpWallet', 'listMyPurchases', 'getPurchasePdf'].some((op) => usableWithAccount(c, op as 'getMe'))).toBe(false)
     const sample = createViaViaClient({ config: SAMPLE })
