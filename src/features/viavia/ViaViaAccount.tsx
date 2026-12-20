@@ -1,7 +1,7 @@
 // ViaVia account linking on SkyStop's own screens (plan pieces F and G): the Profile section (connect, "Connected as
 // @user", wallet balance, disconnect, "Connect again" after a 401) and the screen ViaVia redirects back to.
 import { useEffect, useState } from 'react'
-import { BookOpen, ChevronRight, FileText, Link2, Plus, Unlink, Wallet } from 'lucide-react'
+import { BookOpen, ChevronRight, Download, FileText, Link2, Plus, Unlink, Wallet } from 'lucide-react'
 import { Button, EmptyState, Notice, Pill, SectionHeader, Sheet, Skeleton, Surface, cx } from '../../components/ui'
 import { useApp, type Route } from '../../store'
 import { viavia, viaviaUsesSampleData } from '../../api/viavia'
@@ -12,6 +12,8 @@ import { fmtGuideLength, fmtPrice } from './guides'
 import { useWallet } from './wallet'
 import { TopUpChooser, usePdfOpener } from './BuyGuide'
 import { usableWithAccount, type PurchaseList } from '../../api/viavia'
+import { useSavedGuides } from './savedGuides'
+import { SaveGuideControls, SavedGuidesList } from './SavedGuidesUI'
 
 /** True while ViaVia's own sign-in is simulated by the sample account. */
 const sampleAccount = () => viavia.sourceOf('exchangeToken') === 'mock'
@@ -40,6 +42,8 @@ export function ViaViaAccount() {
   const me = useWallet(token, { enabled: walletLive })
   const [topping, setTopping] = useState(false)
   const [guidesOpen, setGuidesOpen] = useState(false)
+  const [savedOpen, setSavedOpen] = useState(false)
+  const saved = useSavedGuides()
   useEffect(() => { if (c.status !== 'none') setLeft(null) }, [c.status])
 
   const disconnect = async () => {
@@ -92,6 +96,15 @@ export function ViaViaAccount() {
           </button>
         )}
 
+        {saved.state === 'ready' && saved.items.length > 0 && (
+          <button type="button" onClick={() => setSavedOpen(true)} className="press flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4 text-left">
+            <Download size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
+            <span className="flex-1 text-sub font-semibold">Saved in SkyStop</span>
+            <span className="text-sub text-muted-text tabular-nums">{saved.items.length}</span>
+            <ChevronRight size={18} aria-hidden="true" className="text-muted-text" />
+          </button>
+        )}
+
         {sampleAccount() && c.status !== 'connected' && (
           <Notice>ViaVia's sign-in is not live yet. Connecting uses a <strong>sample account</strong> (@{MOCK_USERNAME}) kept in this browser: no ViaVia page opens and no real wallet is used.</Notice>
         )}
@@ -104,13 +117,16 @@ export function ViaViaAccount() {
           : <Button icon={Link2} onClick={connect} disabled={busy}>{busy ? 'Opening ViaVia…' : c.status === 'ended' ? 'Connect again' : 'Connect ViaVia'}</Button>}
         {c.status === 'connected' && <p className="text-cap text-muted-text">Connected in this browser only.{walletLive && viaviaUsesSampleData('getMe') ? ' The wallet balance is sample data.' : ''}</p>}
       </Surface>
-      {token && <MyGuides token={token} open={guidesOpen} onClose={() => setGuidesOpen(false)} />}
+      {token && <MyGuides token={token} open={guidesOpen} onClose={() => setGuidesOpen(false)} saved={saved} />}
+      <Sheet open={savedOpen} onClose={() => setSavedOpen(false)} title="Saved in SkyStop">
+        <SavedGuidesList saved={saved} intro="Guides you saved from ViaVia. They open even when ViaVia is down or disconnected, and only you can see them." />
+      </Sheet>
     </section>
   )
 }
 
 /** Every guide the traveller owns on ViaVia (bought in SkyStop or on the website), with the PDF. */
-function MyGuides({ token, open, onClose }: { token: string; open: boolean; onClose: () => void }) {
+function MyGuides({ token, open, onClose, saved }: { token: string; open: boolean; onClose: () => void; saved: ReturnType<typeof useSavedGuides> }) {
   const q = useViaViaQuery<PurchaseList>(open ? `purchases:${token.slice(-12)}` : null, (signal) => viavia.listMyPurchases(token, { signal }), { keep: false, op: 'listMyPurchases' })
   const pdf = usePdfOpener()
   return (
@@ -127,10 +143,13 @@ function MyGuides({ token, open, onClose }: { token: string; open: boolean; onCl
                 {!p.guide.available && <Pill tone="warning" className="justify-self-start">No longer sold. You keep it.</Pill>}
                 <Button variant="secondary" size="sm" icon={FileText} onClick={() => void pdf.open(token, p.id)} disabled={pdf.busy != null} className="justify-self-start">
                   {pdf.busy === p.id ? 'Opening…' : 'Open PDF'}</Button>
+                <SaveGuideControls saved={saved} token={token} purchaseId={p.id} title={p.guide.title} />
               </li>))}</ul>)
-        : q.status === 'error' ? <div role="alert" className="grid gap-2"><p className="text-sub text-muted-text">{errorText(q.error)}</p><Button variant="secondary" size="sm" onClick={q.retry} className="justify-self-start">Try again</Button></div>
+        : q.status === 'error' ? <div className="grid gap-4"><div role="alert" className="grid gap-2"><p className="text-sub text-muted-text">{errorText(q.error)}</p><Button variant="secondary" size="sm" onClick={q.retry} className="justify-self-start">Try again</Button></div>
+            <SavedGuidesList saved={saved} intro="Saved in SkyStop: these open without ViaVia." /></div>
         : <div role="status" aria-label="Loading your guides" className="grid gap-2"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
-        {pdf.error && <Notice tone="warn">{pdf.error}</Notice>}
+        {pdf.error && <Notice tone="warn">{pdf.error}{saved.items.length > 0 ? ' Guides you saved in SkyStop still open from "Open saved copy".' : ''}</Notice>}
+        {q.status === 'ready' && saved.error && <Notice tone="warn">{saved.error}</Notice>}
       </div>
     </Sheet>
   )

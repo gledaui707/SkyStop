@@ -9,6 +9,8 @@ import { useViaViaConnection, viaviaConnect } from './connect'
 import { useWallet, walletStore } from './wallet'
 import { buyGuide, createKeyStore, parseAmount, showPdf, topUp, topUpChips, TOP_UP_DEFAULTS, TOP_UP_MAX, type BuyOutcome } from './purchase'
 import { fmtPrice } from './guides'
+import { useSavedGuides } from './savedGuides'
+import { SaveGuideControls } from './SavedGuidesUI'
 
 const keys = createKeyStore(typeof sessionStorage === 'undefined' ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : sessionStorage)
 const sampleWallet = () => viavia.sourceOf('createPurchase') === 'mock'
@@ -81,6 +83,7 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
   const token = c.status === 'connected' ? c.token : null
   const wallet = useWallet(token)
   const pdf = usePdfOpener()
+  const saved = useSavedGuides()
   const [step, setStep] = useState<Step>({ s: 'idle' })
   const [connecting, setConnecting] = useState(false)
   const [ownedId, setOwnedId] = useState<number | null>(null)
@@ -147,7 +150,9 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
         {outcome?.kind === 'bought' ? (outcome.replayed ? 'Already bought: you were not charged again' : `Bought for ${fmtPrice(outcome.purchase.price_eur)}`) : 'You own this guide'}</p>
       {outcome?.kind === 'bought' && <p className="text-sub text-muted-text">Wallet balance now {fmtPrice(outcome.balance)}. The guide is also in My guides on your Profile.</p>}
       <Button icon={FileText} onClick={() => void openPdf()} disabled={pdf.busy != null}>{pdf.busy != null ? 'Opening…' : 'Open PDF'}</Button>
+      {ownedPurchaseId != null && <SaveGuideControls saved={saved} token={token} purchaseId={ownedPurchaseId} title={guide.title} />}
       {pdf.error && <Notice tone="warn">{pdf.error}</Notice>}
+      {saved.error && <Notice tone="warn">{saved.error}</Notice>}
     </div>
   )
 

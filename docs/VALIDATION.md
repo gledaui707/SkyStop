@@ -899,3 +899,21 @@ Change: `LIVE_BY_DEFAULT` += `topUpWallet, createPurchase, listMyPurchases, getP
 | `node tests/contract/viavia-live.mjs` | All passed |
 
 Not yet done: a top-up, purchase and PDF on a real ViaVia wallet through SkyStop. Bert is doing the first one on production; the result goes here.
+
+## 2026-12-20 — Save a bought ViaVia guide in SkyStop (owner decision)
+
+Owner decision (20 Dec): once a traveller has bought a guide, they may keep the PDF in their own SkyStop storage, so it still opens when ViaVia is down, slow or disconnected. Schema change approved by the owner: a private Storage bucket only, no table change.
+
+Change:
+- `supabase/migrations/202612200001_viavia_saved_guides.sql`: private bucket `viavia-guides` (PDF only, 20 MB), four owner-only policies on `storage.objects` (folder = `auth.uid()`), same pattern as `avatars`. Guarded and re-runnable.
+- `src/features/viavia/savedGuides.ts` (storage + hook) and `SavedGuidesUI.tsx`: "Save to SkyStop" next to every owned guide (My ViaVia guides and the Bought card), "Saved in SkyStop" + "Open saved copy" once saved, a "Saved in SkyStop" row in Profile (shown even when ViaVia is disconnected), and the saved list inside My ViaVia guides when ViaVia fails. Offered only for ViaVia's real PDF, never the built-in sample PDF, and hidden until the bucket exists.
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | OK |
+| `npm test` | 24 files passed, 1 skipped; 381 tests passed, 1 skipped (9 new in `savedGuides.test.ts`) |
+| `npm run build` | OK |
+| `npm test --prefix tests/database` (PGlite, includes the new migration; storage part skipped there by design) | 18 passed |
+| Local app (localhost:5173, guest session), ViaVia and Supabase Storage both stood in by Playwright routes | Save → stored under `<uid>/7001.<title>.pdf`; Open saved copy opens; with ViaVia answering 503, My ViaVia guides shows the saved list and Open works; Remove deletes it and the Profile row disappears |
+
+Not yet done: the migration is not applied to the hosted project (no admin access on this machine; the owner runs it in the Supabase SQL editor). Until then the app hides saving. Not yet tried on hosted Storage with a real guest/account and a real ViaVia purchase.
