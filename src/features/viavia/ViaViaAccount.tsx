@@ -10,10 +10,9 @@ import { connectMessage, useViaViaConnection, viaviaConnect, type CallbackResult
 import { errorText, useViaViaQuery } from './useViaVia'
 import { fmtGuideLength, fmtPrice } from './guides'
 import { useWallet } from './wallet'
-import { TopUpChooser, usePdfOpener } from './BuyGuide'
+import { TopUpChooser } from './BuyGuide'
 import { usableWithAccount, type PurchaseList } from '../../api/viavia'
-import { useSavedGuides } from './savedGuides'
-import { SaveGuideControls, SavedGuidesList } from './SavedGuidesUI'
+import { useGuidePdfs } from './savedGuides'
 
 /** True while ViaVia's own sign-in is simulated by the sample account. */
 const sampleAccount = () => viavia.sourceOf('exchangeToken') === 'mock'
@@ -42,8 +41,7 @@ export function ViaViaAccount() {
   const me = useWallet(token, { enabled: walletLive })
   const [topping, setTopping] = useState(false)
   const [guidesOpen, setGuidesOpen] = useState(false)
-  const [savedOpen, setSavedOpen] = useState(false)
-  const saved = useSavedGuides()
+  const pdfs = useGuidePdfs()
   useEffect(() => { if (c.status !== 'none') setLeft(null) }, [c.status])
 
   const disconnect = async () => {
@@ -88,19 +86,10 @@ export function ViaViaAccount() {
           ? <div className="grid gap-2"><p className="text-sub font-semibold">Top up your ViaVia wallet</p><TopUpChooser token={token} onDone={() => setTopping(false)} />
               <Button variant="tertiary" size="sm" onClick={() => setTopping(false)}>Close</Button></div>
           : <Button variant="secondary" size="sm" icon={Plus} onClick={() => setTopping(true)} className="justify-self-start">Top up wallet</Button>)}
-        {token && usableWithAccount(viavia, 'listMyPurchases') && (
+        {((token && usableWithAccount(viavia, 'listMyPurchases')) || pdfs.kept.length > 0) && (
           <button type="button" onClick={() => setGuidesOpen(true)} className="press flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4 text-left">
             <FileText size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
             <span className="flex-1 text-sub font-semibold">My ViaVia guides</span>
-            <ChevronRight size={18} aria-hidden="true" className="text-muted-text" />
-          </button>
-        )}
-
-        {saved.state === 'ready' && saved.items.length > 0 && (
-          <button type="button" onClick={() => setSavedOpen(true)} className="press flex min-h-[3.25rem] items-center gap-3 rounded-control bg-ink-tint px-4 text-left">
-            <Download size={18} aria-hidden="true" className="shrink-0 text-muted-text" />
-            <span className="flex-1 text-sub font-semibold">Saved in SkyStop</span>
-            <span className="text-sub text-muted-text tabular-nums">{saved.items.length}</span>
             <ChevronRight size={18} aria-hidden="true" className="text-muted-text" />
           </button>
         )}
@@ -117,39 +106,50 @@ export function ViaViaAccount() {
           : <Button icon={Link2} onClick={connect} disabled={busy}>{busy ? 'Opening ViaVia…' : c.status === 'ended' ? 'Connect again' : 'Connect ViaVia'}</Button>}
         {c.status === 'connected' && <p className="text-cap text-muted-text">Connected in this browser only.{walletLive && viaviaUsesSampleData('getMe') ? ' The wallet balance is sample data.' : ''}</p>}
       </Surface>
-      {token && <MyGuides token={token} open={guidesOpen} onClose={() => setGuidesOpen(false)} saved={saved} />}
-      <Sheet open={savedOpen} onClose={() => setSavedOpen(false)} title="Saved in SkyStop">
-        <SavedGuidesList saved={saved} intro="Guides you saved from ViaVia. They open even when ViaVia is down or disconnected, and only you can see them." />
-      </Sheet>
+      <MyGuides token={token} open={guidesOpen} onClose={() => setGuidesOpen(false)} pdfs={pdfs} />
     </section>
   )
 }
 
-/** Every guide the traveller owns on ViaVia (bought in SkyStop or on the website), with the PDF. */
-function MyGuides({ token, open, onClose, saved }: { token: string; open: boolean; onClose: () => void; saved: ReturnType<typeof useSavedGuides> }) {
-  const q = useViaViaQuery<PurchaseList>(open ? `purchases:${token.slice(-12)}` : null, (signal) => viavia.listMyPurchases(token, { signal }), { keep: false, op: 'listMyPurchases' })
-  const pdf = usePdfOpener()
+/** Every guide the traveller owns, in one list: what ViaVia reports, plus guides SkyStop keeps a copy of (so they are
+ *  still here when ViaVia is down, disconnected or another account is linked). */
+function MyGuides({ token, open, onClose, pdfs }: { token: string | null; open: boolean; onClose: () => void; pdfs: ReturnType<typeof useGuidePdfs> }) {
+  const q = useViaViaQuery<PurchaseList>(open && token ? `purchases:${token.slice(-12)}` : null, (signal) => viavia.listMyPurchases(token!, { signal }), { keep: false, op: 'listMyPurchases' })
+  const bought = token && q.status === 'ready' ? q.data.purchases : []
+  const keptOnly = pdfs.kept.filter((k) => !bought.some((p) => p.id === k.purchaseId))
+  const loading = token != null && q.status !== 'ready' && q.status !== 'error'
+  const actions = (id: number, title: string) => (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="secondary" size="sm" icon={FileText} onClick={() => void pdfs.open(id, title, token)} disabled={pdfs.busy != null}>
+        {pdfs.busy?.id === id && pdfs.busy.what === 'open' ? 'Opening…' : 'Open'}</Button>
+      <Button variant="secondary" size="sm" icon={Download} onClick={() => void pdfs.download(id, title, token)} disabled={pdfs.busy != null}>
+        {pdfs.busy?.id === id && pdfs.busy.what === 'download' ? 'Getting it…' : 'Download'}</Button>
+    </div>
+  )
   return (
     <Sheet open={open} onClose={onClose} title="My ViaVia guides">
       <div className="grid gap-3">
-        {viaviaUsesSampleData('listMyPurchases') && <Notice>Sample data: these purchases are SkyStop test data, not your ViaVia account.</Notice>}
-        {q.status === 'ready' ? (q.data.purchases.length === 0
-          ? <EmptyState icon={BookOpen} title="No guides yet">Guides you buy, in SkyStop or on ViaVia, show here.</EmptyState>
-          : <ul className="grid gap-2.5">{q.data.purchases.map((p) => (
+        {token && viaviaUsesSampleData('listMyPurchases') && <Notice>Sample data: these purchases are SkyStop test data, not your ViaVia account.</Notice>}
+        {token && q.status === 'error' && <div role="alert" className="grid gap-2"><p className="text-sub text-muted-text">{errorText(q.error)}{keptOnly.length > 0 ? ' The guides below still open.' : ''}</p><Button variant="secondary" size="sm" onClick={q.retry} className="justify-self-start">Try again</Button></div>}
+        {(bought.length > 0 || (!loading && keptOnly.length > 0)) && (
+          <ul className="grid gap-2.5">
+            {bought.map((p) => (
               <li key={p.id} className="panel grid gap-2 rounded-card p-3.5">
                 <p className="text-card font-semibold leading-snug">{p.guide.title}</p>
                 <p className="text-cap text-muted-text">{[p.guide.kind === 'layover' ? 'Layover guide' : 'Destination guide', fmtGuideLength(p.guide.duration_minutes), fmtPrice(p.price_eur),
                   p.channel === 'skystop' ? 'bought in SkyStop' : 'bought on ViaVia', new Date(p.purchased_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')}</p>
                 {!p.guide.available && <Pill tone="warning" className="justify-self-start">No longer sold. You keep it.</Pill>}
-                <Button variant="secondary" size="sm" icon={FileText} onClick={() => void pdf.open(token, p.id)} disabled={pdf.busy != null} className="justify-self-start">
-                  {pdf.busy === p.id ? 'Opening…' : 'Open PDF'}</Button>
-                <SaveGuideControls saved={saved} token={token} purchaseId={p.id} title={p.guide.title} />
-              </li>))}</ul>)
-        : q.status === 'error' ? <div className="grid gap-4"><div role="alert" className="grid gap-2"><p className="text-sub text-muted-text">{errorText(q.error)}</p><Button variant="secondary" size="sm" onClick={q.retry} className="justify-self-start">Try again</Button></div>
-            <SavedGuidesList saved={saved} intro="Saved in SkyStop: these open without ViaVia." /></div>
-        : <div role="status" aria-label="Loading your guides" className="grid gap-2"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
-        {pdf.error && <Notice tone="warn">{pdf.error}{saved.items.length > 0 ? ' Guides you saved in SkyStop still open from "Open saved copy".' : ''}</Notice>}
-        {q.status === 'ready' && saved.error && <Notice tone="warn">{saved.error}</Notice>}
+                {actions(p.id, p.guide.title)}
+              </li>))}
+            {keptOnly.map((k) => (
+              <li key={k.path} className="panel grid gap-2 rounded-card p-3.5">
+                <p className="text-card font-semibold leading-snug">{k.title}</p>
+                {actions(k.purchaseId, k.title)}
+              </li>))}
+          </ul>)}
+        {token && q.status === 'ready' && bought.length === 0 && keptOnly.length === 0 && <EmptyState icon={BookOpen} title="No guides yet">Guides you buy, in SkyStop or on ViaVia, show here.</EmptyState>}
+        {loading && <div role="status" aria-label="Loading your guides" className="grid gap-2"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
+        {pdfs.error && <Notice tone="warn">{pdfs.error}</Notice>}
       </div>
     </Sheet>
   )

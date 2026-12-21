@@ -1,44 +1,19 @@
 // Buying a guide inside SkyStop with the ViaVia wallet (Milestone 4), and the pieces Profile reuses: the top-up
-// chooser and opening an owned guide's PDF. Every money step says how much, from which wallet, before it happens.
+// chooser. Every money step says how much, from which wallet, before it happens.
 import { useState } from 'react'
-import { CheckCircle2, FileText, Link2, RefreshCw, ShoppingBag, Wallet } from 'lucide-react'
+import { CheckCircle2, Download, FileText, Link2, RefreshCw, ShoppingBag, Wallet } from 'lucide-react'
 import { Button, Notice, cx, inputCls } from '../../components/ui'
 import { useApp } from '../../store'
 import { usableWithAccount, viavia, ViaViaError, type GuideSummary, type Money } from '../../api/viavia'
 import { useViaViaConnection, viaviaConnect } from './connect'
 import { useWallet, walletStore } from './wallet'
-import { buyGuide, createKeyStore, parseAmount, showPdf, topUp, topUpChips, TOP_UP_DEFAULTS, TOP_UP_MAX, type BuyOutcome } from './purchase'
+import { buyGuide, createKeyStore, parseAmount, topUp, topUpChips, TOP_UP_DEFAULTS, TOP_UP_MAX, type BuyOutcome } from './purchase'
 import { fmtPrice } from './guides'
-import { useSavedGuides } from './savedGuides'
-import { SaveGuideControls } from './SavedGuidesUI'
+import { useGuidePdfs } from './savedGuides'
 
 const keys = createKeyStore(typeof sessionStorage === 'undefined' ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : sessionStorage)
 const sampleWallet = () => viavia.sourceOf('createPurchase') === 'mock'
 const cents = (m: Money) => Math.round(Number(m) * 100)
-
-// ---- PDF ----------------------------------------------------------------------------------------------------------
-/** Opens an owned guide's PDF. The tab is opened at the tap (pop-up blockers allow that), then filled with the file. */
-export function usePdfOpener() {
-  const [busy, setBusy] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const open = async (token: string, purchaseId: number) => {
-    setError(null); setBusy(purchaseId)
-    let tab: Window | null = null
-    try { tab = window.open('', '_blank'); if (tab) { tab.document.title = 'ViaVia guide'; tab.document.body.textContent = 'Opening your ViaVia guide…' } } catch { tab = null }
-    try {
-      const r = await viavia.getPurchasePdf(token, purchaseId)
-      showPdf(r.data, r.filename, tab)
-    } catch (e) {
-      tab?.close()
-      const code = e instanceof ViaViaError ? e.code : ''
-      setError(code === 'not_owner' ? 'This guide belongs to another ViaVia account.'
-        : code === 'unauthorized' ? 'Your ViaVia connection has ended. Connect again to open your guides.'
-        : code === 'not_found' ? 'ViaVia could not find this purchase.'
-        : 'ViaVia could not send the PDF right now. Try again in a moment.')
-    } finally { setBusy(null) }
-  }
-  return { open, busy, error }
-}
 
 // ---- Top-up -------------------------------------------------------------------------------------------------------
 /** Chips (from a shortfall, or 10 / 25 / 50) plus an own amount. Calls ViaVia and updates the shared balance. */
@@ -82,8 +57,7 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
   const { route } = useApp()
   const token = c.status === 'connected' ? c.token : null
   const wallet = useWallet(token)
-  const pdf = usePdfOpener()
-  const saved = useSavedGuides()
+  const pdf = useGuidePdfs()
   const [step, setStep] = useState<Step>({ s: 'idle' })
   const [connecting, setConnecting] = useState(false)
   const [ownedId, setOwnedId] = useState<number | null>(null)
@@ -125,12 +99,12 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
   const ownedPurchaseId = ownedId ?? (outcome?.kind === 'bought' ? outcome.purchase.id : outcome?.kind === 'owned' ? outcome.purchaseId : null)
   const owned = purchased || outcome?.kind === 'bought' || outcome?.kind === 'owned'
 
-  const openPdf = async () => {
+  const getPdf = async (what: 'open' | 'download') => {
     let id = ownedPurchaseId
     if (id == null) { // owned, but the purchase id is not known here yet (bought on the website, or 409 without details)
       try { id = (await viavia.listMyPurchases(token)).data.purchases.find((p) => p.listing_id === guide.id)?.id ?? null; setOwnedId(id) } catch { id = null }
     }
-    if (id != null) void pdf.open(token, id)
+    if (id != null) void pdf[what](id, guide.title, token)
   }
   const buy = async () => {
     setStep({ s: 'buying' })
@@ -148,11 +122,12 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
     <div className="panel grid gap-3 rounded-card p-4">
       <p className="flex items-center gap-2 text-card font-semibold"><CheckCircle2 size={20} aria-hidden="true" className="shrink-0 text-success" />
         {outcome?.kind === 'bought' ? (outcome.replayed ? 'Already bought: you were not charged again' : `Bought for ${fmtPrice(outcome.purchase.price_eur)}`) : 'You own this guide'}</p>
-      {outcome?.kind === 'bought' && <p className="text-sub text-muted-text">Wallet balance now {fmtPrice(outcome.balance)}. The guide is also in My guides on your Profile.</p>}
-      <Button icon={FileText} onClick={() => void openPdf()} disabled={pdf.busy != null}>{pdf.busy != null ? 'Opening…' : 'Open PDF'}</Button>
-      {ownedPurchaseId != null && <SaveGuideControls saved={saved} token={token} purchaseId={ownedPurchaseId} title={guide.title} />}
+      {outcome?.kind === 'bought' && <p className="text-sub text-muted-text">Wallet balance now {fmtPrice(outcome.balance)}. The guide is also in My ViaVia guides on your Profile.</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button icon={FileText} onClick={() => void getPdf('open')} disabled={pdf.busy != null}>{pdf.busy?.what === 'open' ? 'Opening…' : 'Open'}</Button>
+        <Button variant="secondary" icon={Download} onClick={() => void getPdf('download')} disabled={pdf.busy != null}>{pdf.busy?.what === 'download' ? 'Getting it…' : 'Download'}</Button>
+      </div>
       {pdf.error && <Notice tone="warn">{pdf.error}</Notice>}
-      {saved.error && <Notice tone="warn">{saved.error}</Notice>}
     </div>
   )
 

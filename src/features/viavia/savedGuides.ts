@@ -1,10 +1,11 @@
-// Bought ViaVia guides the traveller chose to keep in SkyStop ("Save to SkyStop", owner decision 20 Dec 2026).
-// The PDF is copied once from ViaVia into SkyStop's private Storage bucket 'viavia-guides', under the user's own folder
-// (migration 202612200001). The copy stays when ViaVia is down, slow or disconnected, and only its owner can read it.
+// The PDFs of the traveller's own ViaVia guides (owner decisions, 20 and 21 Dec 2026). The first time a guide is opened or
+// downloaded, SkyStop keeps a copy in its private Storage bucket 'viavia-guides', under the user's own folder (migration
+// 202612200001). After that it opens straight from SkyStop, also when ViaVia is down or disconnected.
 // No table: the file name carries the purchase id and the title, so the list needs no ViaVia call.
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabase } from '../../api/client'
+import { viavia, ViaViaError, viaviaUsesSampleData } from '../../api/viavia'
 import { useApp } from '../../store'
 import { showPdf } from './purchase'
 
@@ -39,8 +40,6 @@ export function parseSavedFileName(name: string): { purchaseId: number; title: s
 export const downloadName = (title: string) => `${title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'ViaVia guide'}.pdf`
 
 // ---- Storage ------------------------------------------------------------------------------------------------------
-/** The bucket is created by migration 202612200001; until it runs, saving is not offered. */
-export const bucketMissing = (message: string) => /bucket not found/i.test(message)
 export async function listSavedGuides(sb: SupabaseClient, uid: string): Promise<SavedGuide[]> {
   const { data, error } = await sb.storage.from(SAVED_GUIDES_BUCKET).list(uid, { limit: 1000, sortBy: { column: 'created_at', order: 'desc' } })
   if (error) throw new Error(error.message)
@@ -66,73 +65,67 @@ export async function downloadSavedGuide(sb: SupabaseClient, path: string): Prom
   return data
 }
 
-export async function removeSavedGuide(sb: SupabaseClient, path: string): Promise<void> {
-  const { error } = await sb.storage.from(SAVED_GUIDES_BUCKET).remove([path])
-  if (error) throw new Error(error.message)
+// ---- Where the PDF comes from ---------------------------------------------------------------------------------------
+/** The copy kept in SkyStop first (fast, works without ViaVia), otherwise ViaVia. A PDF that came from ViaVia is then
+ *  kept in SkyStop for next time; `keep` must never make opening the guide fail. */
+export async function getGuidePdf(o: { fromSkyStop: (() => Promise<Blob>) | null; fromViaVia: (() => Promise<Blob>) | null; keep: ((pdf: Blob) => void) | null }): Promise<Blob> {
+  if (o.fromSkyStop) {
+    try { return await o.fromSkyStop() } catch (e) { if (!o.fromViaVia) throw e }
+  }
+  if (!o.fromViaVia) throw new Error('No copy of this guide')
+  const pdf = await o.fromViaVia()
+  o.keep?.(pdf)
+  return pdf
 }
 
 // ---- React --------------------------------------------------------------------------------------------------------
-type Listeners = Set<() => void>
-const listeners: Listeners = new Set()
+const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((f) => f())
 
-export type SavedState = 'off' | 'loading' | 'ready' | 'unavailable' | 'error'
-
-/** The traveller's saved guides. `off`: no SkyStop session yet. `unavailable`: the bucket does not exist yet. */
-export function useSavedGuides() {
-  const { account } = useApp()
-  const uid = account.userId ?? null
-  const [state, setState] = useState<SavedState>(uid ? 'loading' : 'off')
-  const [items, setItems] = useState<SavedGuide[]>([])
-  const [busy, setBusy] = useState<number | null>(null)
+/** Open or download the PDFs of the traveller's own guides. `kept`: the guides SkyStop holds a copy of. */
+export function useGuidePdfs() {
+  const uid = useApp().account.userId ?? null
+  const [kept, setKept] = useState<SavedGuide[]>([])
+  const [busy, setBusy] = useState<{ id: number; what: 'open' | 'download' } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
 
   useEffect(() => { const f = () => setTick((t) => t + 1); listeners.add(f); return () => { listeners.delete(f) } }, [])
   useEffect(() => {
-    if (!uid) { setState('off'); setItems([]); return }
+    if (!uid) { setKept([]); return }
     let live = true
-    listSavedGuides(getSupabase(), uid)
-      .then((r) => { if (live) { setItems(r); setState('ready') } })
-      .catch((e: unknown) => { if (live) setState(bucketMissing(e instanceof Error ? e.message : '') ? 'unavailable' : 'error') })
+    // Without the list, guides simply come from ViaVia.
+    listSavedGuides(getSupabase(), uid).then((r) => { if (live) setKept(r) }).catch(() => { if (live) setKept([]) })
     return () => { live = false }
   }, [uid, tick])
 
-  const byPurchase = useCallback((purchaseId: number) => items.find((s) => s.purchaseId === purchaseId) ?? null, [items])
-
-  /** Copies the PDF into SkyStop. `fetchPdf` gets it from ViaVia (with the traveller's token). */
-  const save = async (purchaseId: number, title: string, fetchPdf: () => Promise<Blob>) => {
-    if (!uid) return
-    setError(null); setBusy(purchaseId)
+  const run = async (what: 'open' | 'download', purchaseId: number, title: string, token: string | null) => {
+    setError(null); setBusy({ id: purchaseId, what })
+    let tab: Window | null = null
+    // The tab opens at the tap (pop-up blockers allow that), then gets the file.
+    if (what === 'open') try { tab = window.open('', '_blank'); if (tab) { tab.document.title = title; tab.document.body.textContent = 'Opening your guide…' } } catch { tab = null }
     try {
-      const blob = await fetchPdf()
-      const s = await saveGuidePdf(getSupabase(), uid, purchaseId, title, blob)
-      setItems((xs) => [s, ...xs.filter((x) => x.purchaseId !== purchaseId)])
-      changed()
+      const copy = kept.find((s) => s.purchaseId === purchaseId)
+      const pdf = await getGuidePdf({
+        fromSkyStop: copy ? () => downloadSavedGuide(getSupabase(), copy.path) : null,
+        fromViaVia: token ? async () => (await viavia.getPurchasePdf(token, purchaseId)).data : null,
+        // Only ViaVia's real PDFs are kept, never the built-in sample PDF.
+        keep: uid && !viaviaUsesSampleData('getPurchasePdf')
+          ? (blob) => { void saveGuidePdf(getSupabase(), uid, purchaseId, title, blob).then(changed, () => {}) } : null,
+      })
+      showPdf(pdf, downloadName(title), tab)
     } catch (e) {
-      const m = e instanceof Error ? e.message : ''
-      setError(bucketMissing(m) ? 'Saving guides in SkyStop is not switched on yet.'
-        : /exceeded|too large|size/i.test(m) ? 'This PDF is too large to keep in SkyStop (20 MB at most).'
-        : 'SkyStop could not save this guide. Check your connection and try again.')
+      tab?.close()
+      const code = e instanceof ViaViaError ? e.code : ''
+      setError(code === 'not_owner' ? 'This guide belongs to another ViaVia account.'
+        : code === 'unauthorized' ? 'Your ViaVia connection has ended. Connect again to open your guides.'
+        : code === 'not_found' ? 'ViaVia could not find this purchase.'
+        : 'The PDF could not be loaded right now. Try again in a moment.')
     } finally { setBusy(null) }
   }
-
-  /** Opens the copy kept in SkyStop. The tab opens at the tap so pop-up blockers allow it. */
-  const open = async (s: SavedGuide) => {
-    setError(null); setBusy(s.purchaseId)
-    let tab: Window | null = null
-    try { tab = window.open('', '_blank'); if (tab) { tab.document.title = s.title; tab.document.body.textContent = 'Opening your saved guide…' } } catch { tab = null }
-    try { showPdf(await downloadSavedGuide(getSupabase(), s.path), downloadName(s.title), tab) }
-    catch { tab?.close(); setError('SkyStop could not open the saved copy. Check your connection and try again.') }
-    finally { setBusy(null) }
+  return {
+    kept, busy, error,
+    open: (purchaseId: number, title: string, token: string | null) => run('open', purchaseId, title, token),
+    download: (purchaseId: number, title: string, token: string | null) => run('download', purchaseId, title, token),
   }
-
-  const remove = async (s: SavedGuide) => {
-    setError(null); setBusy(s.purchaseId)
-    try { await removeSavedGuide(getSupabase(), s.path); setItems((xs) => xs.filter((x) => x.path !== s.path)); changed() }
-    catch { setError('SkyStop could not remove the saved copy. Try again.') }
-    finally { setBusy(null) }
-  }
-
-  return { state, items, byPurchase, save, open, remove, busy, error }
 }

@@ -926,3 +926,15 @@ Update 21 Dec: the owner ran the migration in the Supabase SQL editor; `02b3729`
 | Remove from SkyStop | 200; the Profile row disappears |
 
 Not yet done: a real ViaVia purchase saved this way, and a live check that a second user cannot read the first user's files (the policies are the same pattern as `avatars`).
+
+## 2026-12-21 — One guides list (owner request)
+
+The separate "Saved in SkyStop" row and the "Save to SkyStop" / "Open saved copy" / "Remove from SkyStop" buttons are gone. Profile → My ViaVia guides is the only list; each guide has **Open** and **Download** (same two buttons on the Bought card). The first time a real ViaVia PDF is opened or downloaded, SkyStop keeps a copy in the user's private `viavia-guides` folder automatically; after that it comes from SkyStop. The row stays when ViaVia is disconnected if copies exist. There is no in-app way to delete a copy now.
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit`, `npx vite build` | OK |
+| `npx vitest run` | 24 files passed, 1 skipped; 384 tests passed, 1 skipped |
+| Local app, ViaVia and Storage stood in by Playwright routes | First Open asks ViaVia once and keeps a copy; second Open, Download, Open with ViaVia on 503 and Open after disconnecting make no further ViaVia PDF call |
+
+Not yet done: this version on production.
