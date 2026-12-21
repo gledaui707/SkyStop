@@ -916,4 +916,13 @@ Change:
 | `npm test --prefix tests/database` (PGlite, includes the new migration; storage part skipped there by design) | 18 passed |
 | Local app (localhost:5173, guest session), ViaVia and Supabase Storage both stood in by Playwright routes | Save → stored under `<uid>/7001.<title>.pdf`; Open saved copy opens; with ViaVia answering 503, My ViaVia guides shows the saved list and Open works; Remove deletes it and the Profile row disappears |
 
-Not yet done: the migration is not applied to the hosted project (no admin access on this machine; the owner runs it in the Supabase SQL editor). Until then the app hides saving. Not yet tried on hosted Storage with a real guest/account and a real ViaVia purchase.
+Update 21 Dec: the owner ran the migration in the Supabase SQL editor; `02b3729` pushed and live on skystop.vercel.app (bundle `index-3-e6GCgL.js`).
+
+| Check (production app, real Supabase Storage, one new guest session, ViaVia stood in by Playwright routes) | Result |
+|---|---|
+| Save to SkyStop | Upload 200 |
+| Open saved copy | 73,296 bytes, same size as the original PDF |
+| Open with ViaVia answering 503 | Opens from the saved list |
+| Remove from SkyStop | 200; the Profile row disappears |
+
+Not yet done: a real ViaVia purchase saved this way, and a live check that a second user cannot read the first user's files (the policies are the same pattern as `avatars`).
