@@ -92,15 +92,12 @@ export async function topUp(client: Pick<ViaViaClient, 'topUpWallet'>, token: st
   }
 }
 
-// ---- Opening the PDF ----------------------------------------------------------------------------------------------
-/** Opens the PDF in a tab that was opened at the tap (so pop-up blockers allow it), or downloads it if there is none. */
-export function showPdf(blob: Blob, filename: string, tab: Window | null) {
+// ---- Downloading the PDF --------------------------------------------------------------------------------------------
+/** Saves the PDF as a file on the device. */
+export function downloadPdf(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' }))
-  if (tab && !tab.closed) tab.location.href = url
-  else {
-    const a = document.createElement('a')
-    a.href = url; a.download = filename; a.rel = 'noopener'
-    document.body.appendChild(a); a.click(); a.remove()
-  }
+  const a = document.createElement('a')
+  a.href = url; a.download = filename; a.rel = 'noopener'
+  document.body.appendChild(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

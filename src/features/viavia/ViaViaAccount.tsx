@@ -13,6 +13,7 @@ import { useWallet } from './wallet'
 import { TopUpChooser } from './BuyGuide'
 import { usableWithAccount, type PurchaseList } from '../../api/viavia'
 import { useGuidePdfs } from './savedGuides'
+import { PdfReader } from './PdfReader'
 
 /** True while ViaVia's own sign-in is simulated by the sample account. */
 const sampleAccount = () => viavia.sourceOf('exchangeToken') === 'mock'
@@ -150,6 +151,7 @@ function MyGuides({ token, open, onClose, pdfs }: { token: string | null; open: 
         {token && q.status === 'ready' && bought.length === 0 && keptOnly.length === 0 && <EmptyState icon={BookOpen} title="No guides yet">Guides you buy, in SkyStop or on ViaVia, show here.</EmptyState>}
         {loading && <div role="status" aria-label="Loading your guides" className="grid gap-2"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
         {pdfs.error && <Notice tone="warn">{pdfs.error}</Notice>}
+        {pdfs.reading && <PdfReader blob={pdfs.reading.blob} title={pdfs.reading.title} onClose={pdfs.closeReader} onDownload={pdfs.downloadReading} />}
       </div>
     </Sheet>
   )

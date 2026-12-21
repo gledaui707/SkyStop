@@ -938,3 +938,16 @@ The separate "Saved in SkyStop" row and the "Save to SkyStop" / "Open saved copy
 | Local app, ViaVia and Storage stood in by Playwright routes | First Open asks ViaVia once and keeps a copy; second Open, Download, Open with ViaVia on 503 and Open after disconnecting make no further ViaVia PDF call |
 
 Not yet done: this version on production.
+
+## 2026-12-22 — Guides open in SkyStop's own PDF reader (owner request)
+
+Why: Open handed the PDF to the browser, which downloaded it on the owner's laptop. Now Open shows the pages inside SkyStop (`src/features/viavia/PdfReader.tsx`, PDF.js 6.5.438, Apache-2.0, loaded only when a guide is opened); only Download saves a file. Reader: page count, zoom, download, close; pages are drawn near the screen and cleared when they leave; web links in the PDF work; page text is available to screen readers. The one-list change above is live as `3c5b3f0` and passed the same click-through on production with real Storage.
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit`, `npx vite build` | OK |
+| `npx vitest run` | 24 files passed, 1 skipped; 384 tests passed, 1 skipped (no unit test for the reader itself) |
+| Local app in Chrome, phone size and laptop phone frame; ViaVia and Storage stood in by Playwright routes; real 6-hour Singapore PDF | Both pages drawn; no new tab, no download; zoom; Download gives 73,296 of 73,296 bytes; Escape closes only the reader; opens with ViaVia on 503 |
+| 12-page test PDF with a link; broken PDF | Last page drawn on scroll, first cleared; link found; broken file shows a message |
+
+Not yet done: Safari / a real iPhone, and this version on production.

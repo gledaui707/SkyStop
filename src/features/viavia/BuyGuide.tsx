@@ -10,6 +10,7 @@ import { useWallet, walletStore } from './wallet'
 import { buyGuide, createKeyStore, parseAmount, topUp, topUpChips, TOP_UP_DEFAULTS, TOP_UP_MAX, type BuyOutcome } from './purchase'
 import { fmtPrice } from './guides'
 import { useGuidePdfs } from './savedGuides'
+import { PdfReader } from './PdfReader'
 
 const keys = createKeyStore(typeof sessionStorage === 'undefined' ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : sessionStorage)
 const sampleWallet = () => viavia.sourceOf('createPurchase') === 'mock'
@@ -128,6 +129,7 @@ export function BuyPanel({ guide, purchased, gone }: { guide: GuideSummary; purc
         <Button variant="secondary" icon={Download} onClick={() => void getPdf('download')} disabled={pdf.busy != null}>{pdf.busy?.what === 'download' ? 'Getting it…' : 'Download'}</Button>
       </div>
       {pdf.error && <Notice tone="warn">{pdf.error}</Notice>}
+      {pdf.reading && <PdfReader blob={pdf.reading.blob} title={pdf.reading.title} onClose={pdf.closeReader} onDownload={pdf.downloadReading} />}
     </div>
   )
 

@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabase } from '../../api/client'
 import { viavia, ViaViaError, viaviaUsesSampleData } from '../../api/viavia'
 import { useApp } from '../../store'
-import { showPdf } from './purchase'
+import { downloadPdf } from './purchase'
 
 export const SAVED_GUIDES_BUCKET = 'viavia-guides'
 const MAX_TITLE = 120
@@ -88,6 +88,8 @@ export function useGuidePdfs() {
   const [kept, setKept] = useState<SavedGuide[]>([])
   const [busy, setBusy] = useState<{ id: number; what: 'open' | 'download' } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The guide open in SkyStop's own PDF reader (PdfReader). */
+  const [reading, setReading] = useState<{ blob: Blob; title: string } | null>(null)
   const [tick, setTick] = useState(0)
 
   useEffect(() => { const f = () => setTick((t) => t + 1); listeners.add(f); return () => { listeners.delete(f) } }, [])
@@ -101,9 +103,6 @@ export function useGuidePdfs() {
 
   const run = async (what: 'open' | 'download', purchaseId: number, title: string, token: string | null) => {
     setError(null); setBusy({ id: purchaseId, what })
-    let tab: Window | null = null
-    // The tab opens at the tap (pop-up blockers allow that), then gets the file.
-    if (what === 'open') try { tab = window.open('', '_blank'); if (tab) { tab.document.title = title; tab.document.body.textContent = 'Opening your guide…' } } catch { tab = null }
     try {
       const copy = kept.find((s) => s.purchaseId === purchaseId)
       const pdf = await getGuidePdf({
@@ -113,9 +112,9 @@ export function useGuidePdfs() {
         keep: uid && !viaviaUsesSampleData('getPurchasePdf')
           ? (blob) => { void saveGuidePdf(getSupabase(), uid, purchaseId, title, blob).then(changed, () => {}) } : null,
       })
-      showPdf(pdf, downloadName(title), tab)
+      if (what === 'open') setReading({ blob: pdf, title })
+      else downloadPdf(pdf, downloadName(title))
     } catch (e) {
-      tab?.close()
       const code = e instanceof ViaViaError ? e.code : ''
       setError(code === 'not_owner' ? 'This guide belongs to another ViaVia account.'
         : code === 'unauthorized' ? 'Your ViaVia connection has ended. Connect again to open your guides.'
@@ -124,7 +123,9 @@ export function useGuidePdfs() {
     } finally { setBusy(null) }
   }
   return {
-    kept, busy, error,
+    kept, busy, error, reading,
+    closeReader: () => setReading(null),
+    downloadReading: () => { if (reading) downloadPdf(reading.blob, downloadName(reading.title)) },
     open: (purchaseId: number, title: string, token: string | null) => run('open', purchaseId, title, token),
     download: (purchaseId: number, title: string, token: string | null) => run('download', purchaseId, title, token),
   }
