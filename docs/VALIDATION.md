@@ -951,3 +951,20 @@ Why: Open handed the PDF to the browser, which downloaded it on the owner's lapt
 | 12-page test PDF with a link; broken PDF | Last page drawn on scroll, first cleared; link found; broken file shows a message |
 
 Not yet done: Safari / a real iPhone, and this version on production.
+
+Update 22 Dec: the reader is live on skystop.vercel.app (`70fe363`); checked there with real Supabase Storage and a stood-in ViaVia account: both pages drawn, no new tab, no download, opens with ViaVia on 503.
+
+## 2026-12-22 — Full rerun for the report, and a layout fix
+
+The layout audit found a regression from the integration: at 320 px a long guide title pushed the "Guides from ViaVia" cards off the screen. Fix: `grid-cols-[minmax(0,1fr)]` on the guide list in `JourneyGuides.tsx`.
+
+| Check (after the fix) | Result |
+|---|---|
+| `npm test` | 24 files passed, 1 skipped; 384 tests passed, 1 skipped |
+| `npm run build` | OK |
+| `tests/e2e/journey.mjs` | 219 of 219 checks passed |
+| `tests/e2e/layout-audit.mjs` | 104 of 104 screens OK (26 screens at 320, 375, 390 and 430 px) |
+| `npm test --prefix tests/database` | 18 passed (before the fix; no database code changed) |
+| `tests/contract/viavia-live.mjs` | All read-only checks passed (before the fix) |
+
+The two browser suites ran in installed Chrome, because Playwright's own Chromium was not installed. Not run: `tests/contract/skystop-live.mjs` (needs the API key), Safari, a real iPhone, and reading a kept PDF as a second user. This fix is not on production yet.

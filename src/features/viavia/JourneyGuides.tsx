@@ -172,7 +172,7 @@ function GuideList({ q, interests, empty, label, onOpen }: {
   const shown = all ? list : list.slice(0, SHOW)
   return (
     <>
-      <ul aria-label={label} className="grid gap-2">
+      <ul aria-label={label} className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {shown.map((g) => (
           <li key={g.id}>
             <button type="button" onClick={() => onOpen(g)} className="panel press flex w-full items-center gap-3 rounded-card p-2.5 text-left">
